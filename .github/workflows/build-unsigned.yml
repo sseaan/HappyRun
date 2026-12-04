@@ -1,0 +1,135 @@
+name: Build unsigned package
+
+# 被 beta-build / release-build 复用的构建工作流：只产出 unsigned HAP / APP 与校验和。
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: '构建通道：beta / release'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 构建 unsigned 包（${{ inputs.channel }}）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      artifact: ${{ steps.meta.outputs.artifact }}
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev
+
+      - name: 安装 Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安装 HarmonyOS SDK
+        uses: ErBWs/setup-ohos@v2
+        with:
+          version: 26.0.0.821
+          cache: true
+
+      - name: 校验工具链
+        run: |
+          hvigorw -v
+          ohpm -v
+
+      - name: 适配 CI 构建配置
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          # 1) 去掉签名配置：CI 只产出 unsigned 包
+          path = Path('build-profile.json5')
+          text = path.read_text(encoding='utf-8')
+          text = text.replace('"signingConfig": "default",\n      ', '')
+          text = text.replace('"signingConfig": "default",', '')
+          path.write_text(text, encoding='utf-8')
+
+          # 2) targetSdkVersion / modelVersion 对齐 CI 侧 SDK（26.0.0.821）
+          for name in ['build-profile.json5', 'hvigor/hvigor-config.json5', 'oh-package.json5']:
+              file = Path(name)
+              current = file.read_text(encoding='utf-8')
+              patched = current.replace('"26.0.1"', '"26.0.0"')
+              if patched != current:
+                  file.write_text(patched, encoding='utf-8')
+          PY
+
+      - name: 读取版本号
+        id: meta
+        run: |
+          VERSION="$(python3 -c "import re;s=open('AppScope/app.json5',encoding='utf-8').read();print(re.search(r'\"versionName\"\s*:\s*\"([^\"]+)\"',s).group(1))")"
+          CODE="$(python3 -c "import re;s=open('AppScope/app.json5',encoding='utf-8').read();print(re.search(r'\"versionCode\"\s*:\s*([0-9]+)',s).group(1))")"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "versionCode=$CODE" >> "$GITHUB_OUTPUT"
+          echo "artifact=happyrun-${VERSION}-unsigned" >> "$GITHUB_OUTPUT"
+          echo "版本：$VERSION（$CODE）"
+
+      - name: 构建 unsigned HAP
+        run: |
+          hvigorw assembleHap --mode module \
+            -p product=default \
+            -p buildMode=release \
+            --no-daemon
+
+      - name: 构建 unsigned APP
+        continue-on-error: true
+        run: |
+          hvigorw assembleApp --mode project \
+            -p product=default \
+            -p buildMode=release \
+            --no-daemon
+
+      - name: 收集产物并生成校验和
+        run: |
+          set -euo pipefail
+          VERSION='${{ steps.meta.outputs.version }}'
+          mkdir -p dist
+
+          HAP="$(find entry/build -type f -name '*unsigned*.hap' | head -n 1 || true)"
+          if [ -z "$HAP" ]; then
+            HAP="$(find entry/build -type f -name '*.hap' | head -n 1 || true)"
+          fi
+          if [ -z "$HAP" ]; then
+            echo "未找到 HAP 产物"
+            find entry/build -type f -name '*.hap' -print || true
+            exit 1
+          fi
+          cp "$HAP" "dist/happyrun-${VERSION}-unsigned.hap"
+
+          APP="$(find build entry/build -type f -name '*.app' 2>/dev/null | head -n 1 || true)"
+          if [ -n "$APP" ]; then
+            cp "$APP" "dist/happyrun-${VERSION}-unsigned.app"
+          else
+            echo "未找到 APP 产物，仅发布 HAP"
+          fi
+
+          cd dist
+          sha256sum ./* > SHA256SUMS.txt
+          ls -lh
+
+      - name: 上传 unsigned 包
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30

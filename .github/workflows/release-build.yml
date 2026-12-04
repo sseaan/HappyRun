@@ -1,0 +1,74 @@
+name: Release build
+
+# Release 通道：推送 v* 正式标签（不以 -beta 结尾）或手动触发 → 构建 unsigned 包 → 发布正式 Release。
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 构建 unsigned 包
+    # Beta 标签（v*-beta*）由 beta-build 负责，这里跳过。
+    if: ${{ !contains(github.ref_name, 'beta') }}
+    uses: ./.github/workflows/build-unsigned.yml
+    with:
+      channel: release
+
+  publish:
+    name: 发布正式包
+    needs: build
+    if: ${{ !contains(github.ref_name, 'beta') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: 计算版本与标签
+        id: tag
+        run: |
+          VERSION='${{ needs.build.outputs.version }}'
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "标签：$TAG"
+
+      - name: 创建 / 更新正式 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: HappyRun ${{ steps.tag.outputs.version }}
+          prerelease: false
+          make_latest: true
+          files: dist/*
+          fail_on_unmatched_files: true
+          body: |
+            HappyRun ${{ steps.tag.outputs.version }}（正式包）
+
+            **构建信息**
+            - 通道：Release
+            - 提交：${{ github.sha }}
+            - 产物：unsigned HAP / APP + `SHA256SUMS.txt`
+
+            **安装说明**
+            - 本包**未签名**：上架需在 DevEco Studio 用发布证书重新签名；真机安装请自行签名。
+            - 真机核验清单见仓库 `docs/release.md` §3。
+
+            **变更**
+            - 详见仓库提交历史与 `docs/decisions.md`。

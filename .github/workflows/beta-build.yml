@@ -1,0 +1,71 @@
+name: Beta build
+
+# Beta 通道：推送 v*-beta* 标签或手动触发 → 构建 unsigned 包 → 发布预发布（Prerelease）。
+on:
+  push:
+    tags:
+      - 'v[0-9]*-beta*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: beta-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: 构建 unsigned 包
+    uses: ./.github/workflows/build-unsigned.yml
+    with:
+      channel: beta
+
+  publish:
+    name: 发布 Beta 预发布包
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: dist
+
+      - name: 计算版本与标签
+        id: tag
+        run: |
+          VERSION='${{ needs.build.outputs.version }}'
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${VERSION}-beta"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "标签：$TAG"
+
+      - name: 创建 / 更新 Beta Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: HappyRun ${{ steps.tag.outputs.version }} Beta
+          prerelease: true
+          make_latest: false
+          files: dist/*
+          fail_on_unmatched_files: true
+          body: |
+            HappyRun ${{ steps.tag.outputs.version }} Beta（内部测试包）
+
+            **构建信息**
+            - 通道：Beta（预发布）
+            - 提交：${{ github.sha }}
+            - 产物：unsigned HAP / APP + `SHA256SUMS.txt`
+
+            **安装说明**
+            - 本包**未签名**：不能直接 `hdc install`（会返回 `9568332`）。请用 DevEco Studio 的自动签名对下载的 HAP 重新签名后再安装，或直接使用本地签名构建。
+            - 真机核验清单见仓库 `docs/release.md` §3（含 3 项 B 级协议证据待实测）。
+
+            **变更**
+            - 详见仓库提交历史与 `docs/decisions.md`。
