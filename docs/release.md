@@ -1,0 +1,106 @@
+# 发版说明（HappyRun）
+
+> 状态：**代码侧已具备发版条件**，只剩「真机核验」一项待设备到货后执行。
+> 相关：`PLAN.md` M7 / `docs/prototype.md` §12 / `docs/decisions.md` 第 44 轮。
+
+---
+
+## 1. 发版前自动检查（已可执行）
+
+| 检查 | 命令 | 期望 |
+|---|---|---|
+| 编译 | 见下方 §2 | `BUILD SUCCESSFUL`，**ArkTS 0 error 0 warning**（仅“未配置签名”提示） |
+| 协议自测 | `./scripts/run-protocol-tests.sh` | `protocol tests: all passed` + `link tests: all passed` |
+| 素材合规 | 人工 | 无 APK 图片/图标/音效；图标由 `scripts/generate_icon.py` 生成 |
+| 文案 | 人工 | 与 `docs/prototype.md` 附录 A 一致（已逐键比对） |
+| 版本号 | `AppScope/app.json5` | `versionCode` 递增、`versionName` 同步 |
+
+## 2. 构建与签名
+
+### 2.1 命令行（unsigned，模拟器可直接安装）
+
+```bash
+export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
+/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw \
+  --mode module -p product=default -p module=entry@default assembleHap --no-daemon
+# entry/build/default/outputs/default/entry-default-unsigned.hap
+```
+
+### 2.2 真机 / 发布签名（需华为账号）
+
+1. DevEco Studio → `File > Project Structure > Signing Configs` → 勾选 `Automatically generate signature`（或导入已有 `.p12` + `.cer` + `.p7b`）；
+2. 生成后会写入 `build-profile.json5` 的 `app.signingConfigs`，**不要提交证书与密码**；
+3. 出包（两种产物都已验证可生成，未配置签名时后缀为 `unsigned`）：
+   ```bash
+   # 安装用 HAP
+   /Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw \
+     --mode module -p product=default -p module=entry@default assembleHap --no-daemon
+   # 上架用 APP（AppGallery Connect）
+   /Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw \
+     --mode project -p product=default assembleApp --no-daemon
+   ```
+   - HAP：`entry/build/default/outputs/default/entry-default-{unsigned,signed}.hap`
+   - APP：`build/outputs/default/HappyRun-default-{unsigned,signed}.app`
+   - 未配置签名时两个任务都只产出 `unsigned`，安装到真机前必须先配好签名。
+
+### 2.3 安装
+
+```bash
+hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+## 3. 真机核验清单（设备到货后执行）
+
+以下项**代码已完成、但只能在真机上确认**。按顺序执行，任一项失败按“修复点”处理。
+
+### 3.1 基础
+
+- [ ] 安装启动，应用名显示 **HappyRun**，无隐私弹窗，直接进入设备列表
+- [ ] 演示模式（默认）完整闭环：加号 → 搜索 → 添加 → 连接 → 控制 → 调参 → 断开
+- [ ] 杀进程重启：参数/单位/杯数/已添加设备保留，连接态与运行态不恢复
+- [ ] 深色模式、1.3 倍字体下无截断/重叠；材质开关两态均可用
+
+### 3.2 真实 BLE（B 级证据，重点）
+
+| # | 验证项 | 期望 | 失败时修复点 |
+|---|---|---|---|
+| 1 | 开关切到「真实蓝牙」 | 弹权限申请；拒绝后回退演示模式并提示 | `DeviceService.ensurePermission` / `MoreSettingsPage.toggleLink` |
+| 2 | 扫描 | 只列出 `BL_PCM03…` 广播的设备；8s 内结束 | `HarmonyBleTransport.startScan` 的前缀过滤 |
+| 3 | 连接与握手 | 连接后能通过**时间戳握手**（先试 new+XOR，失败回退 legacy） | `PcmLink.handshake`；XOR 变体是否被设备接受（`pcm-frame.wrapRollingCode`） |
+| 4 | 读温度设置 | 控制页预设温度 = 设备实际值；范围 100–208℉ | `parseTempSetting` 字节 0/1/2 |
+| 5 | 状态轮询 | 每秒刷新电量/充电态/温度/工作状态/错误码 | `parseDeviceState` 下标 1–5 |
+| 6 | 开始/停止 | 加热萃取 / 萃取 / 加热 三种模式启动正确，停止回待机 | `toPcmMode` 映射 + `0x02` 负载（**B：`[PcmMode, 开关]`**） |
+| 7 | 保存参数 | 写入后回读一致；不一致提示“操作失败” | `0x18` 负载顺序（**B：预浸/停顿/萃取/流速**）+ `SettingVM` 回读 |
+| 8 | 恢复默认 | `0x20/0x23/0x02/0x19/0x17` 序列被设备接受 | `PcmCommands.reset()` 6 字节 0 负载（**B**） |
+| 9 | 计杯 | 设备自然完成一次萃取/加热萃取后 +1 杯，仅加热不加 | `ControlVM` 快照监听的工作中→完成态边沿 |
+| 10 | 意外断连 | 关设备电源/走远：数值冻结、标记未连接、可重连回待机 | `PcmLink.handleConnectionChange` → `ControlVM.handleUnexpectedDisconnect` |
+| 11 | 蓝牙关闭 | 连接前拦截并提示「手机蓝牙已关闭，请打开手机蓝牙」 | `DeviceService.isBleSupported` / `DeviceListPage.onConnect` |
+| 12 | 后台回前台 | 回到前台状态不滞后（补一次状态读） | `EntryAbility.onForeground` → `DeviceService.refresh` |
+
+> 第 3、6、7、8 项是本项目唯一剩下的 **B 级证据**（协议负载字节顺序、XOR 变体是否被设备接受）。若与设备不符，只需改 `services/ble/pcm-commands.ts`（负载布局）或 `pcm-frame.ts`（XOR 变体），其余层不受影响。
+
+### 3.3 演示模式回归（不依赖硬件）
+
+- [ ] 五个演示场景：扫描无设备 / 连接失败 / 蓝牙不可用 / 意外断连 / 参数保存失败，均可复现并“恢复正常”
+- [ ] 控制页：缺口环配色（<60℃ 绿 / 60–85℃ 黄 / ≥85℃ 红）、单位切换、阶段与倒计时、错误码提示条
+- [ ] 个性设置：温度滚轮 38–98℃（℉ 模式 100–208）、萃取 30–360s、流速低/中/高、保存/恢复默认
+- [ ] 预约：启用 + 时间 + 模式；到点自动开始并自动关闭；控制页显示“已预约”
+- [ ] 健康管理：周/月/年 + 周期切换；总杯数与柱状图同源
+- [ ] 更多设置：连接方式开关、设备信息、演示测试、清除本地设置（二次确认）
+- [ ] 设备列表：长按卡片可删除（确认弹窗），删除后持久化
+
+## 4. 发版步骤（设备核验通过后）
+
+1. 按 §3 全量走查，修复 B 级协议差异（若有）；
+2. 更新 `AppScope/app.json5` 的 `versionName` / `versionCode`；
+3. 更新 `docs/decisions.md`（记录真机核验结论与协议修正）、`docs/prototype.md`（把 B 级标为 A 级）与 `PLAN.md`（M7 打勾）；
+4. `./scripts/run-protocol-tests.sh` + `assembleApp`；
+5. 打 tag：`git tag v<versionName> && git push --tags`；
+6. 归档带签名的 HAP/APP 与对应 commit。
+
+## 5. 已知非阻塞项
+
+- 设备重命名（决策明确不做）。
+- 产品说明、OTA、账号、历史导出、多语言、主题切换（按 C 裁剪）。
+- `ConnectFailure` 使用项目自用枚举，未复刻 APK 的 0–4 编号（行为一致）。
+- `TemperatureUnit` 的 0/1 语义在反汇编中不可辨，未复刻；单位不下发设备。
