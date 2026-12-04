@@ -1,0 +1,660 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "HappyRun 主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "HappyRun 应用入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "HappyRun"
+    },
+    {
+      "name": "deviceListTitle",
+      "value": "设备列表"
+    },
+    {
+      "name": "reScan",
+      "value": "搜索设备"
+    },
+    {
+      "name": "scaning",
+      "value": "搜索中"
+    },
+    {
+      "name": "connected",
+      "value": "已连接"
+    },
+    {
+      "name": "unconnected",
+      "value": "未连接"
+    },
+    {
+      "name": "connectButton",
+      "value": "连接"
+    },
+    {
+      "name": "connectPageTitle",
+      "value": "连接设备"
+    },
+    {
+      "name": "connecting",
+      "value": "连接中..."
+    },
+    {
+      "name": "initializing",
+      "value": "初始化中"
+    },
+    {
+      "name": "whetherDisconnect",
+      "value": "是否断开设备连接？"
+    },
+    {
+      "name": "disconnectDevice",
+      "value": "断开"
+    },
+    {
+      "name": "deviceIsDisconnected",
+      "value": "设备已经断开"
+    },
+    {
+      "name": "deviceDisconnectFailure",
+      "value": "设备断开失败"
+    },
+    {
+      "name": "notConnectDeviceTip",
+      "value": "当前未连接设备，请先连接设备再操作"
+    },
+    {
+      "name": "openBtTip",
+      "value": "手机蓝牙已关闭，请打开手机蓝牙"
+    },
+    {
+      "name": "noDeviceSearched",
+      "value": "未搜索到设备"
+    },
+    {
+      "name": "deviceConnectionTimeout",
+      "value": "连接设备超时"
+    },
+    {
+      "name": "bleServicesUnavailable",
+      "value": "无法访问设备所需的蓝牙服务或特征"
+    },
+    {
+      "name": "bleLinkFailed",
+      "value": "无法与设备建立蓝牙连接"
+    },
+    {
+      "name": "bleInitFailed",
+      "value": "读取设备初始设置失败"
+    },
+    {
+      "name": "bleNotifyFailed",
+      "value": "无法启用设备数据通知"
+    },
+    {
+      "name": "bleConnectCanceled",
+      "value": "蓝牙连接已取消"
+    },
+    {
+      "name": "connectDeviceFailedRetry",
+      "value": "连接设备失败，请重试"
+    },
+    {
+      "name": "connectFailedTitle",
+      "value": "连接失败"
+    },
+    {
+      "name": "retryTitle",
+      "value": "重试"
+    },
+    {
+      "name": "backToDeviceList",
+      "value": "返回设备列表"
+    },
+    {
+      "name": "controlTitle",
+      "value": "控制"
+    },
+    {
+      "name": "heatingTip",
+      "value": "是否开始加热？"
+    },
+    {
+      "name": "heatingExtractionTip",
+      "value": "是否开始加热&萃取？"
+    },
+    {
+      "name": "onlyExtractionTip",
+      "value": "是否开始直接萃取？"
+    },
+    {
+      "name": "startTitle",
+      "value": "开始"
+    },
+    {
+      "name": "cancelTitle",
+      "value": "取消"
+    },
+    {
+      "name": "confirmTitle",
+      "value": "确认"
+    },
+    {
+      "name": "deviceWorkStopTip",
+      "value": "设备正在制作中，是否停止？"
+    },
+    {
+      "name": "stopTitle",
+      "value": "停止"
+    },
+    {
+      "name": "stopTip",
+      "value": "紧急停止"
+    },
+    {
+      "name": "deviceIsWorkTip",
+      "value": "设备正在制作中，请稍候再试"
+    },
+    {
+      "name": "markingTip",
+      "value": "设备正在制作中，请稍候再试"
+    },
+    {
+      "name": "lowBatteryHeatingWarning",
+      "value": "电量可能不足以完成完整加热，但仍可以热水萃取"
+    },
+    {
+      "name": "reconnectTitle",
+      "value": "重新连接"
+    },
+    {
+      "name": "currentTempLabel",
+      "value": "当前"
+    },
+    {
+      "name": "batteryLabel",
+      "value": "电量"
+    },
+    {
+      "name": "batteryCharging",
+      "value": "充电中"
+    },
+    {
+      "name": "percentUnit",
+      "value": "%"
+    },
+    {
+      "name": "heating",
+      "value": "加热中"
+    },
+    {
+      "name": "heatComplete",
+      "value": "加热完成"
+    },
+    {
+      "name": "heatingExtraction",
+      "value": "加热萃取"
+    },
+    {
+      "name": "heatingExtractioning",
+      "value": "加热萃取中"
+    },
+    {
+      "name": "heatingExtractionComplete",
+      "value": "加热萃取完成"
+    },
+    {
+      "name": "onlyExtraction",
+      "value": "萃取"
+    },
+    {
+      "name": "onlyExtractioning",
+      "value": "萃取中"
+    },
+    {
+      "name": "onlyExtractionComplete",
+      "value": "萃取完成"
+    },
+    {
+      "name": "onlyHeating",
+      "value": "加热"
+    },
+    {
+      "name": "standby",
+      "value": "空闲中"
+    },
+    {
+      "name": "personSetting",
+      "value": "个性设置"
+    },
+    {
+      "name": "tempSetTitle",
+      "value": "预设加热温度"
+    },
+    {
+      "name": "preSoakTime",
+      "value": "预浸泡时间\n(S)"
+    },
+    {
+      "name": "standstillTime",
+      "value": "停顿时间\n(S)"
+    },
+    {
+      "name": "extractionTime",
+      "value": "萃取时间\n(S)"
+    },
+    {
+      "name": "extractionPressure",
+      "value": "流速"
+    },
+    {
+      "name": "saveTitle",
+      "value": "保存"
+    },
+    {
+      "name": "resetSet",
+      "value": "恢复默认设置"
+    },
+    {
+      "name": "resetSetTip",
+      "value": "确认恢复到默认设置吗？"
+    },
+    {
+      "name": "globalSuccessMessage",
+      "value": "操作成功"
+    },
+    {
+      "name": "globalErrorMessage",
+      "value": "很抱歉，操作失败，请重试"
+    },
+    {
+      "name": "globalWaitingTitle",
+      "value": "请稍侯..."
+    },
+    {
+      "name": "temperatureUnitSectionTitle",
+      "value": "温度单位"
+    },
+    {
+      "name": "unitCelsius",
+      "value": "℃"
+    },
+    {
+      "name": "unitFahrenheit",
+      "value": "℉"
+    },
+    {
+      "name": "clearLocalSettings",
+      "value": "清除本地设置"
+    },
+    {
+      "name": "clearLocalSettingsTip",
+      "value": "确认清除本地设置吗？"
+    },
+    {
+      "name": "clearLocalSettingsDetail",
+      "value": "将清空温度单位、工作参数与上次设备选择，并断开当前设备。"
+    },
+    {
+      "name": "clearedLocalSettings",
+      "value": "本地设置已清除"
+    },
+    {
+      "name": "dryBurningTip",
+      "value": "设备处于干烧状态，代码：01。"
+    },
+    {
+      "name": "batteryOverheatingTip",
+      "value": "电池过热，代码：02。请稍候再操作"
+    },
+    {
+      "name": "heatingShortCircuitTip",
+      "value": "设备出现故障，代码：02，请联系客服电话处理:4008116368"
+    },
+    {
+      "name": "lowBatteryHotTip",
+      "value": "设备电量低，请尽快充电，代码：04"
+    },
+    {
+      "name": "lowBatteryTip",
+      "value": "设备电量低，请尽快充电，代码：05"
+    },
+    {
+      "name": "demoTestsTitle",
+      "value": "演示测试"
+    },
+    {
+      "name": "demoTestsNotice",
+      "value": "以下场景均为本地模拟，仅用于演示与回归，不代表真实设备能力。"
+    },
+    {
+      "name": "demoScenarioNoDevice",
+      "value": "扫描无设备"
+    },
+    {
+      "name": "demoScenarioConnectFail",
+      "value": "连接失败"
+    },
+    {
+      "name": "demoScenarioBluetoothOff",
+      "value": "蓝牙不可用"
+    },
+    {
+      "name": "demoScenarioDisconnect",
+      "value": "意外断连"
+    },
+    {
+      "name": "demoScenarioSaveFail",
+      "value": "参数保存失败"
+    },
+    {
+      "name": "demoRestoreNormal",
+      "value": "恢复正常"
+    },
+    {
+      "name": "demoInactive",
+      "value": "未启用"
+    },
+    {
+      "name": "simulationTag",
+      "value": "模拟"
+    },
+    {
+      "name": "materialEnabled",
+      "value": "沉浸光感已开启"
+    },
+    {
+      "name": "materialDisabled",
+      "value": "材质已关闭，使用卡片底色兜底"
+    },
+    {
+      "name": "materialFallback",
+      "value": "设备不支持沉浸光感，已降级为自适应材质"
+    },
+    {
+      "name": "scanningHint",
+      "value": "正在搜索附近的设备…"
+    },
+    {
+      "name": "deviceImageLabel",
+      "value": "设备示意图"
+    },
+    {
+      "name": "deviceCardActionHint",
+      "value": "设备卡片，点按可连接或断开设备"
+    },
+    {
+      "name": "disconnectingTitle",
+      "value": "断开中"
+    },
+    {
+      "name": "backToControlTitle",
+      "value": "返回控制页"
+    },
+    {
+      "name": "connectingHint",
+      "value": "正在连接设备，请稍候…"
+    },
+    {
+      "name": "initializingHint",
+      "value": "正在读取设备设置，请稍候…"
+    },
+    {
+      "name": "demoScenarioNoDeviceDesc",
+      "value": "扫描结束后列表显示空态"
+    },
+    {
+      "name": "demoScenarioConnectFailDesc",
+      "value": "连接过渡页显示超时失败，可重试或返回"
+    },
+    {
+      "name": "demoScenarioBluetoothOffDesc",
+      "value": "连接前拦截并提示蓝牙已关闭"
+    },
+    {
+      "name": "demoScenarioDisconnectDesc",
+      "value": "运行中立即冻结倒计时、温度与电量"
+    },
+    {
+      "name": "demoScenarioSaveFailDesc",
+      "value": "保存失败，草稿保留并可重试"
+    },
+    {
+      "name": "demoScenarioHint",
+      "value": "点按行启用场景，同一时刻只生效一个。"
+    },
+    {
+      "name": "localDataSectionTitle",
+      "value": "本地数据"
+    },
+    {
+      "name": "clearTitle",
+      "value": "清除"
+    },
+    {
+      "name": "materialWalkthroughTitle",
+      "value": "沉浸光感材质（走查）"
+    },
+    {
+      "name": "materialWalkthroughDesc",
+      "value": "关闭材质后所有控件应仍然可见、可点"
+    },
+    {
+      "name": "healthTitle",
+      "value": "健康管理"
+    },
+    {
+      "name": "cupStatsTotal",
+      "value": "累计"
+    },
+    {
+      "name": "cupUnit",
+      "value": "杯"
+    },
+    {
+      "name": "cupStatsRule",
+      "value": "每完成一次「加热萃取」或「仅萃取」计 1 杯，仅加热不计入。"
+    },
+    {
+      "name": "cupStatsNotice",
+      "value": "统计来自本地模拟运行，仅用于演示。"
+    },
+    {
+      "name": "presetTemperatureCaption",
+      "value": "预设温度"
+    },
+    {
+      "name": "countdownRemaining",
+      "value": "剩余"
+    },
+    {
+      "name": "addDevice",
+      "value": "添加设备"
+    },
+    {
+      "name": "myDevices",
+      "value": "我的设备"
+    },
+    {
+      "name": "searchDeviceTitle",
+      "value": "搜索设备"
+    },
+    {
+      "name": "emptyDeviceHint",
+      "value": "还没有添加设备，点加号搜索附近的咖啡机"
+    },
+    {
+      "name": "deviceAdded",
+      "value": "设备已添加"
+    },
+    {
+      "name": "appointmentTitle",
+      "value": "预约设置"
+    },
+    {
+      "name": "appointmentEnable",
+      "value": "启用预约"
+    },
+    {
+      "name": "appointmentTime",
+      "value": "预约时间"
+    },
+    {
+      "name": "appointmentMode",
+      "value": "预约模式"
+    },
+    {
+      "name": "appointmentScheduled",
+      "value": "已预约"
+    },
+    {
+      "name": "moreSettingsTitle",
+      "value": "更多设置"
+    },
+    {
+      "name": "deviceNameLabel",
+      "value": "设备名称"
+    },
+    {
+      "name": "phaseHeating",
+      "value": "加热中"
+    },
+    {
+      "name": "phasePreSoak",
+      "value": "预浸泡中"
+    },
+    {
+      "name": "phaseStandstill",
+      "value": "停顿中"
+    },
+    {
+      "name": "phaseExtraction",
+      "value": "萃取中"
+    },
+    {
+      "name": "referenceTitle",
+      "value": "海拔参考值"
+    },
+    {
+      "name": "rangeWeek",
+      "value": "周"
+    },
+    {
+      "name": "rangeMonth",
+      "value": "月"
+    },
+    {
+      "name": "rangeYear",
+      "value": "年"
+    },
+    {
+      "name": "selectDeviceHint",
+      "value": "搜索到设备后点按即可添加"
+    },
+    {
+      "name": "altitudeNotice",
+      "value": "海拔越高，水的沸点越低，参考上限随之下降（演示数据）。"
+    },
+    {
+      "name": "appointmentHint",
+      "value": "设备已连接且空闲时，到点自动开始所选模式。"
+    },
+    {
+      "name": "firmwareVersion",
+      "value": "固件版本"
+    },
+    {
+      "name": "hardwareModel",
+      "value": "硬件型号"
+    },
+    {
+      "name": "deviceInfoSectionTitle",
+      "value": "设备信息"
+    },
+    {
+      "name": "flowLow",
+      "value": "低"
+    },
+    {
+      "name": "flowMedium",
+      "value": "中"
+    },
+    {
+      "name": "flowHigh",
+      "value": "高"
+    },
+    {
+      "name": "cupTotalTitle",
+      "value": "总杯数"
+    },
+    {
+      "name": "blePermissionReason",
+      "value": "用于扫描并连接附近的咖啡机"
+    },
+    {
+      "name": "linkModeSectionTitle",
+      "value": "连接方式"
+    },
+    {
+      "name": "linkModeMock",
+      "value": "演示模式"
+    },
+    {
+      "name": "linkModeBle",
+      "value": "真实蓝牙"
+    },
+    {
+      "name": "linkModeMockHint",
+      "value": "本地模拟设备与运行时序，无需蓝牙权限"
+    },
+    {
+      "name": "linkModeBleHint",
+      "value": "扫描并连接附近真实的 PCM03S 系列设备"
+    },
+    {
+      "name": "linkModeSwitched",
+      "value": "已切换连接方式，请重新搜索设备"
+    },
+    {
+      "name": "bleUnavailable",
+      "value": "蓝牙不可用，请检查系统蓝牙开关"
+    },
+    {
+      "name": "blePermissionDenied",
+      "value": "未授予蓝牙权限，无法搜索设备"
+    },
+    {
+      "name": "bleScanHint",
+      "value": "请确保设备已开机并处于可连接状态"
+    },
+    {
+      "name": "deviceTimestampTimeout",
+      "value": "等待设备确认时间戳超时"
+    },
+    {
+      "name": "deleteDeviceTip",
+      "value": "是否删除设备？"
+    },
+    {
+      "name": "deleteTitle",
+      "value": "删除"
+    },
+    {
+      "name": "deviceDeleted",
+      "value": "设备已删除"
+    },
+    {
+      "name": "deviceListLongPressHint",
+      "value": "长按设备卡片可删除"
+    },
+    {
+      "name": "simulationDataTag",
+      "value": "演示数据"
+    }
+  ]
+}
