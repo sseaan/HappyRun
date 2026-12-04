@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# 协议层自测：把 tests/protocol 与 services/ble 编译成 JS 后用 node 跑。
+#
+# 优先使用 DevEco Studio 自带的 TypeScript（离线可用）；
+# 找不到时回退到 npx（需要网络）。
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BLE="$ROOT/entry/src/main/ets/services/ble"
+DOMAIN="$ROOT/entry/src/main/ets/domain"
+OUT="$(mktemp -d)"
+trap 'rm -rf "$OUT"' EXIT
+
+TSC="${TSC:-}"
+if [ -z "$TSC" ]; then
+  if command -v tsc >/dev/null 2>&1; then
+    TSC="$(command -v tsc)"
+  elif [ -x "/Applications/DevEco-Studio.app/Contents/plugins/codelinter/node_modules/typescript/bin/tsc" ]; then
+    TSC="/Applications/DevEco-Studio.app/Contents/plugins/codelinter/node_modules/typescript/bin/tsc"
+  else
+    TSC="npx --yes typescript@5 tsc"
+  fi
+fi
+
+echo "tsc: $TSC"
+$TSC --target es2020 --module commonjs --strict false --skipLibCheck --outDir "$OUT" \
+  "$ROOT/tests/protocol/frame.test.ts" \
+  "$ROOT/tests/protocol/link.test.ts" \
+  "$BLE/pcm-frame.ts" \
+  "$BLE/pcm-commands.ts" \
+  "$BLE/pcm-link.ts" \
+  "$BLE/ble-constants.ts" \
+  "$BLE/ble-transport.ts" \
+  "$BLE/loopback-ble-transport.ts" \
+  "$DOMAIN/device-state.ts"
+
+node "$OUT/tests/protocol/frame.test.js"
+node "$OUT/tests/protocol/link.test.js"

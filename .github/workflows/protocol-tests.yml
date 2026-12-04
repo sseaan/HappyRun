@@ -1,0 +1,20 @@
+name: protocol-tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  protocol:
+    name: 协议层自测（不依赖真机）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install TypeScript
+        run: npm i -g typescript@5
+      - name: Run protocol tests
+        run: ./scripts/run-protocol-tests.sh
