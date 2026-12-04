@@ -58,7 +58,7 @@ hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 | 工作流 | 触发 | 产物 | 发布 |
 |---|---|---|---|
 | `protocol-tests.yml` | push / PR | — | — |
-| `build-unsigned.yml` | 被下面两个复用 | `happyrun-<ver>-unsigned.hap` / `.app` + `SHA256SUMS.txt` | — |
+| `build-unsigned.yml` | 被下面两个复用 | `happyrun-<ver>-unsigned.hap`、`happyrun-<ver>-unsigned-app.zip` + `SHA256SUMS.txt` | — |
 | `beta-build.yml` | 推送 `v*-beta*` 标签 / 手动 | 同上 | **预发布（Prerelease）**，标题 `HappyRun <ver> Beta` |
 | `release-build.yml` | 推送 `v*` 正式标签（非 beta）/ 手动 | 同上 | **正式发布**，标题 `HappyRun <ver>` |
 
@@ -67,8 +67,9 @@ hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 1. CI 使用 `ErBWs/setup-ohos@v2`（SDK `26.0.0.821`），构建前自动去掉 `signingConfig` 并把 `modelVersion` / `targetSdkVersion` 对齐到 `26.0.0`；
 2. 构建命令：`hvigorw assembleHap --mode module -p product=default -p buildMode=release`，APP 用 `assembleApp --mode project`；
 3. 版本号取自 `AppScope/app.json5`，**发版前先改版本号并提交**，再打标签；
-4. Beta 与 Release 互斥：`release-build` 会跳过含 `beta` 的标签；
-5. 手动触发（不打标签）时，Beta 自动用 `v<version>-beta`、Release 用 `v<version>` 作为标签。
+4. GitHub Release 资产不允许 `.app` 扩展名，APP 包会压成 `happyrun-<ver>-unsigned-app.zip`；
+5. Beta 与 Release 互斥：`release-build` 会跳过含 `beta` 的标签；
+6. 手动触发（不打标签）时，Beta 自动用 `v<version>-beta`、Release 用 `v<version>` 作为标签。
 
 本地模拟 CI 出包（不装 SDK 时用 DevEco 自带 SDK）：
 

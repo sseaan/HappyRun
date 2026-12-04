@@ -124,7 +124,8 @@ jobs:
 
           APP="$(find build entry/build -type f -name '*.app' 2>/dev/null | head -n 1 || true)"
           if [ -n "$APP" ]; then
-            cp "$APP" "dist/happyrun-${VERSION}-unsigned.app"
+            # GitHub Release 不允许 .app 作为资产扩展名，压成 zip 再上传。
+            zip -j -q "dist/happyrun-${VERSION}-unsigned-app.zip" "$APP"
           else
             echo "未找到 APP 产物，仅发布 HAP"
           fi
