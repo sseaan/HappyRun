@@ -298,6 +298,15 @@
 - **发布文档**：新增 `README.md`（概览/构建/自测/结构/合规）与 `docs/release.md`（构建与签名、发版前检查、**真机核验清单**、B 级证据定位表、发版步骤、已知非阻塞项）。
 - **发版就绪判定**：编译零告警 + 协议自测全绿 + 文档齐备；唯一剩余项是 M7 真机核验（`docs/release.md` §3），其中第 3/6/7/8 项是仅剩的 B 级协议证据。
 
+### 第 45 轮：CI 出包通道与首个 Beta（0.1.0）
+
+- **参考**：同作者的 `GDUT-Helper` 的 unsigned 构建工作流（`ErBWs/setup-ohos@v2` + SDK `26.0.0.821`、构建前去掉 `signingConfig` 并对齐 `modelVersion`/`targetSdkVersion` 到 `26.0.0`、`assembleHap -p buildMode=release`）。
+- **拆分**：`build-unsigned` 为可复用工作流（只出 unsigned 包 + `SHA256SUMS.txt`）；`beta-build`（`v*-beta*`）发布预发布 Release；`release-build`（`v*` 且非 beta）发布正式 Release。两者互斥，手动触发时按版本号自动生成标签。
+- **版本**：`versionName 0.1.0` / `versionCode 1000`，沿用 `major×1e6 + minor×1e3 + patch×10` 编号（与 GDUT-Helper 一致）。
+- **产物**：`happyrun-<ver>-unsigned.hap`、`happyrun-<ver>-unsigned.app`（APP 构建失败不阻塞发布，仅告警）、`SHA256SUMS.txt`；签名材料一律不进 CI 与仓库。
+- **首个 Beta**：标签 `v0.1.0-beta`（签名标签），Release 标为 Prerelease。unsigned 包不能直接 `hdc install`（返回 `9568332`），需本地重新签名后真机安装。
+- **验证**：本地 `assembleHap` / `assembleApp`（`buildMode=release`）零告警；三个工作流 YAML 通过解析；协议自测 41 项通过。
+
 ---
 
 ## 3. 待补信息

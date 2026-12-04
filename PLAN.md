@@ -243,6 +243,8 @@ entry/src/main/ets/
 - [x] 协议层自测落到仓库：`tests/protocol/*.ts` + `scripts/run-protocol-tests.sh`（41 项断言，优先用 DevEco 自带 tsc，离线可跑）+ GitHub Actions 工作流
 - [x] 字符串资源清理：删除 55 个已下线功能的死键（219 → 164），`module.json5` 引用的 4 个保留
 - [x] 新增 `README.md`、`docs/release.md`（发版流程 + 真机核验清单 + B 级证据修复点）
+- [x] CI 出包通道：`beta-build` / `release-build` 复用 `build-unsigned`（unsigned HAP/APP + 校验和，自动发 Release）
+- [x] 首发 Beta 版本 **0.1.0**（versionCode 1000），标签 `v0.1.0-beta`
 - [ ] **M7 真机核验**：见 `docs/release.md` §3
 
 **完成标准**：`assembleHap` 零告警、协议自测全绿、文档与清单齐备；真机到货后按清单走查即可发版。

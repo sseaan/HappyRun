@@ -7,10 +7,12 @@
 
 ## 1. 发版前自动检查（已可执行）
 
-| 检查 | 命令 | 期望 |
+| 检查 | 命令 / 工作流 | 期望 |
 |---|---|---|
 | 编译 | 见下方 §2 | `BUILD SUCCESSFUL`，**ArkTS 0 error 0 warning**（仅“未配置签名”提示） |
 | 协议自测 | `./scripts/run-protocol-tests.sh` | `protocol tests: all passed` + `link tests: all passed` |
+| CI 协议自测 | `protocol-tests` 工作流（push / PR） | 绿色 |
+| CI 出包 | `Beta build` / `Release build` 工作流 | 产出 unsigned HAP/APP + Release 资产 |
 | 素材合规 | 人工 | 无 APK 图片/图标/音效；图标由 `scripts/generate_icon.py` 生成 |
 | 文案 | 人工 | 与 `docs/prototype.md` 附录 A 一致（已逐键比对） |
 | 版本号 | `AppScope/app.json5` | `versionCode` 递增、`versionName` 同步 |
@@ -47,6 +49,33 @@ export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
 
 ```bash
 hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+### 2.4 CI 构建与发版通道（GitHub Actions）
+
+三个工作流分工如下，**全部只产出 unsigned 包**（CI 侧不保存任何签名材料）：
+
+| 工作流 | 触发 | 产物 | 发布 |
+|---|---|---|---|
+| `protocol-tests.yml` | push / PR | — | — |
+| `build-unsigned.yml` | 被下面两个复用 | `happyrun-<ver>-unsigned.hap` / `.app` + `SHA256SUMS.txt` | — |
+| `beta-build.yml` | 推送 `v*-beta*` 标签 / 手动 | 同上 | **预发布（Prerelease）**，标题 `HappyRun <ver> Beta` |
+| `release-build.yml` | 推送 `v*` 正式标签（非 beta）/ 手动 | 同上 | **正式发布**，标题 `HappyRun <ver>` |
+
+流程要点：
+
+1. CI 使用 `ErBWs/setup-ohos@v2`（SDK `26.0.0.821`），构建前自动去掉 `signingConfig` 并把 `modelVersion` / `targetSdkVersion` 对齐到 `26.0.0`；
+2. 构建命令：`hvigorw assembleHap --mode module -p product=default -p buildMode=release`，APP 用 `assembleApp --mode project`；
+3. 版本号取自 `AppScope/app.json5`，**发版前先改版本号并提交**，再打标签；
+4. Beta 与 Release 互斥：`release-build` 会跳过含 `beta` 的标签；
+5. 手动触发（不打标签）时，Beta 自动用 `v<version>-beta`、Release 用 `v<version>` 作为标签。
+
+本地模拟 CI 出包（不装 SDK 时用 DevEco 自带 SDK）：
+
+```bash
+export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
+hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon
+hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-daemon
 ```
 
 ## 3. 真机核验清单（设备到货后执行）
@@ -89,14 +118,22 @@ hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
 - [ ] 更多设置：连接方式开关、设备信息、演示测试、清除本地设置（二次确认）
 - [ ] 设备列表：长按卡片可删除（确认弹窗），删除后持久化
 
-## 4. 发版步骤（设备核验通过后）
+## 4. 发版步骤
+
+### 4.1 Beta（设备未到货也可先发）
+
+1. 改 `AppScope/app.json5` 的 `versionName`（如 `0.1.0`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
+2. 本地 `./scripts/run-protocol-tests.sh` + `hvigorw assembleHap ... -p buildMode=release`；
+3. 提交并推送 → 打**签名标签** `git tag -s v0.1.0-beta -m "HappyRun 0.1.0 Beta"` → `git push origin v0.1.0-beta`；
+4. `beta-build` 自动出包并发布预发布 Release（含 unsigned HAP/APP 与校验和）。
+
+### 4.2 正式版（真机核验通过后）
 
 1. 按 §3 全量走查，修复 B 级协议差异（若有）；
-2. 更新 `AppScope/app.json5` 的 `versionName` / `versionCode`；
-3. 更新 `docs/decisions.md`（记录真机核验结论与协议修正）、`docs/prototype.md`（把 B 级标为 A 级）与 `PLAN.md`（M7 打勾）；
-4. `./scripts/run-protocol-tests.sh` + `assembleApp`；
-5. 打 tag：`git tag v<versionName> && git push --tags`；
-6. 归档带签名的 HAP/APP 与对应 commit。
+2. 更新 `docs/decisions.md`（记录真机核验结论与协议修正）、`docs/prototype.md`（把 B 级标为 A 级）与 `PLAN.md`（M7 打勾）；
+3. 升版本号 → 提交 → 打标签 `git tag -s v<version> -m "HappyRun <version>"` → 推送标签；
+4. `release-build` 自动出包并发布正式 Release；
+5. 归档带签名（本地重新签名）的 HAP/APP 与对应 commit。
 
 ## 5. 已知非阻塞项
 

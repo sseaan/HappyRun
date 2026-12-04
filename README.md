@@ -42,7 +42,16 @@ export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
 ```
 
 脚本优先使用 DevEco 自带的 TypeScript，找不到时回退到 `npx`。
-CI：`.github/workflows/protocol-tests.yml` 在 push / PR 时自动跑同一套用例。
+
+## CI 与发版
+
+| 工作流 | 触发 | 作用 |
+|---|---|---|
+| `protocol-tests` | push / PR | 跑协议层自测 |
+| `beta-build` | 标签 `v*-beta*` / 手动 | 构建 unsigned HAP/APP → 预发布 Release |
+| `release-build` | 标签 `v*`（非 beta）/ 手动 | 构建 unsigned HAP/APP → 正式 Release |
+
+CI 侧不保存任何签名材料，产物均为 `unsigned`；签名与上架步骤见 `docs/release.md`。
 
 ## 目录
 
