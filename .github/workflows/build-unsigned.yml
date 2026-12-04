@@ -8,6 +8,13 @@ on:
         description: '构建通道：beta / release'
         required: true
         type: string
+    outputs:
+      version:
+        description: '版本号（取自 AppScope/app.json5）'
+        value: ${{ jobs.build.outputs.version }}
+      artifact:
+        description: '上传的 artifact 名称'
+        value: ${{ jobs.build.outputs.artifact }}
 
 permissions:
   contents: read
