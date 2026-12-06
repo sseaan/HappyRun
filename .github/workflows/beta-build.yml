@@ -68,4 +68,4 @@ jobs:
             - 真机核验清单见仓库 `docs/release.md` §3（含 3 项 B 级协议证据待实测）。
 
             **变更**
-            - 详见仓库提交历史与 `docs/decisions.md`。
+            - 详见仓库提交历史与 `AGENT.md`。

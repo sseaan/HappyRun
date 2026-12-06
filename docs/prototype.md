@@ -1,8 +1,10 @@
 # HappyRun 原型规格 —— 全量逆向汇总
+> **注**：当前应用只保留真实 BLE 形态；演示/模拟相关条目已从本期规格移除，保留的逆向与协议事实仅作行为参考。
+
 
 > **基线**：`HappyGo_1.0.7.apk`（Flutter 3.11.4 stable / arm64，包名 `com.timeyaa.flutter_coffeecup2`）
 > **分析方法**：`blutter` 反汇编（`libapp.so` AOT）+ 对象池（`pp.txt`/`objs.txt`）+ 本地化消息表 + 二进制 `AndroidManifest.xml`（AXML）解析 + Flutter 资源清单
-> **本文件定位**：**逆向事实（A/B）** 与 **本期原型规格（C/D）** 的唯一行为来源；视觉规范见 `docs/design.md`，决策见 `docs/decisions.md`，开发计划见 `PLAN.md`
+> **本文件定位**：**逆向事实（A/B）** 与 **本期原型规格（C/D）** 的唯一行为来源；视觉规范见 `docs/design.md`，执行标准与计划见 `AGENT.md`
 > **最后更新**：2026-12-04（全量逆向重写）
 
 ---
@@ -27,7 +29,7 @@
 
 **不可完整提取（B/—）**：
 - 原始 Dart 源码结构不会还原，方法体是符号化汇编；控制流需按调用与字符串推断。
-- BLE 具体命令字节（命令号、负载布局）大部分是数值常量，需逐函数跟踪寄存器才能确证，本期 Mock 不需要，标为 B。
+- BLE 具体命令字节（命令号、负载布局）大部分是数值常量，需逐函数跟踪寄存器才能确证，本期以真机日志复核为准，标为 B。
 - 部分页面视觉/布局细节依赖运行时渲染；本文只记录可验证的行为与文案。
 - 埋点/第三方 SDK 内部逻辑不展开。
 
@@ -203,7 +205,7 @@ CREATE TABLE IF NOT EXISTS cups (
 
 ## 6. BLE 与协议（A/B）
 
-**设备识别（A）**：扫描名 / 产品前缀 `BL_PCM03`、`M14PRO`；扫描解析日志包含 `advName`、`mac`、`rssi`、`manufacturerData`、`productId`、`protocolType`、`encryptid`。
+**设备识别（A + 真机实证）**：扫描名 / 产品前缀 `BL_PCM03`、`M14PRO`（**真机实测**：PCM03S-MAX 广播的是工厂名 `Hi-t-1292G0_405A`，官方 App 显示为 `PCM03_405A`，故前缀同时接受 `PCM03`/`M14`，并支持“厂商 ID `0xFFFF` + 6 字节厂商数据 + 可连接”的工厂名兜底匹配）；扫描解析日志包含 `advName`、`mac`、`rssi`、`manufacturerData`、`productId`、`protocolType`、`encryptid`。
 
 **UUID（A）**：
 - 主服务/特征短 UUID：`FFF0`（服务）、`FFF1`（通知）、`FFF2`（写入）
@@ -216,12 +218,14 @@ CREATE TABLE IF NOT EXISTS cups (
 
 | 下标 | 含义 | 证据 |
 |---|---|---|
-| 0 | 魔数，只允许 `0x7E`（legacy）或 `0x7F`（new） | `_validate` 比较 `data[0]` 与 `0x7e`/`0x7f` |
-| 1 | 长度高 6 位：`(len >> 8) & 0x3F` | `(data[1] & 0x3F) << 8 \| data[2] == data.length` |
+| 0 | 魔数：**App 发送固定 `0x7F`，设备回包固定 `0x7E`**（真机抓包） | `_validate` 接受两者；官方 App 只发 `0x7F` |
+| 1 | 长度高 6 位 + 高 2 位分片标志：`0x40` 首片 / `0x80` 中间片 / `0xC0` 末片 | `(data[1] & 0x3F) << 8 \| data[2] == data.length`；真机 `7e 40 14 …` / `7e c0 14 …` |
 | 2 | 长度低 8 位 | 同上 |
-| 3 | 校验和 = 除本字节外全部字节之和的低 8 位 | `_validate` 求和跳过下标 3 |
+| 3 | 校验和 = 除本字节外全部字节之和的低 8 位（**含分片标志字节**） | `_validate` 求和跳过下标 3 |
 | 4 | 命令号（`BleCommand.command`） | `BaseBlePack.command` + 各 `PcmBlePack` 构造 |
 | 5.. | 负载 | 各 `_onGet*` 按下标取值 |
+
+> 真机结论（2026-12-06，官方 App logcat 抓包）：`0x7F` 帧**不带** 4 字节 XOR 尾巴，长度字段就是整帧字节数。XOR 变体在本机型的固件上未出现，仅作为旧固件回退保留。
 
 长度字段统计整帧字节数（含帧头与命令号），上限 `0x3FFF`。
 
@@ -234,7 +238,7 @@ CREATE TABLE IF NOT EXISTS cups (
 3. 重算校验和：`((sum(帧, 跳过下标 3) + randomA + randomB + rcHi + rcLo) & 0xFF) ^ randomA ^ randomB`；
 4. `rollingCode` 以 `checkValueInInterval(1, 65535)` 约束递增。
 
-回退 `legacy` 时不追加、不混淆。设备侧对 XOR 变体的接受情况属 B（无实机回环验证）。
+回退 `legacy` 时不追加、不混淆。**真机实测**：PCM03S-MAX（固件 0.0.2）对 0x7F+XOR 尾巴的帧不回包，只接受 `0x7F` + 普通校验和；因此 XOR 仅作为旧固件回退档。
 
 ### 6.3 命令表（A：命令号来自 `Obj!BleCommand` 实例，方法来自 `PcmBlePack` 静态方法）
 
@@ -242,10 +246,10 @@ CREATE TABLE IF NOT EXISTS cups (
 |---|---|---|---|---|
 | `0x00` | `getDeviceState` | 读 | 空；回包见 6.4 | A |
 | `0x02` | `setWorkState` | 写 | 2 字节 `[模式, 开关]` | B |
-| `0x04` | `setTime` | 写 | 7 字节时间（年/月/日/时/分/秒/星期） | A/B |
+| `0x04` | `setTime` | 写 | 7 字节：`[星期(1-7，周日=7), 月, 日, 年-2020, 时, 分, 秒]`（真机抓包） | A |
 | `0x06` | `getCups` | 读 | 空 | A |
 | `0x08` | `getDeviceInfo` | 读 | 空 | A |
-| `0x15` | `getTempSetting` | 读 | 空；回包 `[min℉, max℉, 预设℉]` | A |
+| `0x15` | `getTempSetting` | 读 | 空；回包 `[min℉, max℉, 预设℉]`（真机：`64 cc c5` = 100/204/197） | A |
 | `0x16` | `setTempSetting` | 写 | 1 字节（华氏） | A |
 | `0x17` | `getDeviceWorkParam` | 读 | 空；回包见 6.4 | A |
 | `0x18` | `setDeviceWorkParam` | 写 | 4 字节 `[预浸, 停顿, 萃取, 流速]` | A/B |
@@ -300,7 +304,7 @@ CREATE TABLE IF NOT EXISTS cups (
 | 连接状态机、重试、协议回退、轮询 | `services/ble/pcm-link.ts` |
 | HarmonyOS 蓝牙传输（扫描/GATT/CCCD/MTU） | `services/ble/harmony-ble-transport.ts` |
 | 无硬件回环传输 | `services/ble/loopback-ble-transport.ts` |
-| 演示/真实切换与权限 | `services/device-service.ts` + 更多设置页开关 |
+| 蓝牙权限与扫描匹配 | `services/device-service.ts` + `ble-scan-match.ts` |
 | WorkMode → PcmMode 转换 | `services/ble/pcm-commands.ts` 的 `toPcmMode`（仅在 `pcm-link` 下发边界调用） |
 | 保存后回读校验 | `SettingVM.save()`：写温度→读 `0x15` 比对；写参数→读 `0x17` 比对 |
 | 真实设备计杯 | `ControlVM` 快照监听：工作中 → 完成态计数（仅加热不计） |
@@ -324,7 +328,7 @@ CREATE TABLE IF NOT EXISTS cups (
 | 图片/音频素材 | `assets/images/{2x,3x,4x}/*`（74 类：电量、模式、电源、列表图标、设备图、logo、海拔图等）；`assets/audio/{bibi,bugu,didi,dingdong}.mp3` |
 | 本地化 | `generated/intl/messages_{ar,en,es,ja,ko,pt,vi,zh,zh_TW}.dart` |
 
-> **素材合规**：以上图片/音频/logo/设备图均为原 APK 资产，本期原型**不使用**，只登记名称与用途；鸿蒙工程素材全部自制（见 `docs/decisions.md`）。
+> **素材合规**：以上图片/音频/logo/设备图均为原 APK 资产，本期原型**不使用**，只登记名称与用途；鸿蒙工程素材全部自制（见 `AGENT.md`）。
 
 ---
 
@@ -383,7 +387,7 @@ CREATE TABLE IF NOT EXISTS cups (
 - 卡片：`tempSetTitle` 预设加热温度（滚轮 + 预设管理 `addPreset`/`delPretempTip`/`changePresetTempTip`/`lastSelected`/`presetName`）；`referenceValue` 参考值（`altitude` 海拔高度图 `ft.png`）；`extractionPressure` 流速（`_buildSlider`，标签 `lowTitle/mediumTitle/highTitle`）；`preSoakTime` / `standstillTime` / `extractionTime` 三列滚轮；底部 `saveTitle` 保存。
 - 保存流程（A）：未连接 → `notConnectDeviceTip`；`hotWatering/hotExtractioning` 跳过温度写；否则写温度并校验回读，异常 `presetTemperature not updated`；再写工作参数，异常 `deviceWorkParam not updated`；成功 `globalSuccessMessage`，失败 `globalErrorMessage`，Loading `globalWaitingTitle`。
 - 恢复默认（A）：未连接/工作中拦截；确认后 `reset()` → 重读 → 滚轮回填。
-- **本期（C）**：只保留萃取参数（温度/流速/三时间）+ 海拔参考表；设备名称/本地数据/演示测试移入“更多设置”；温度滚轮 176、时间滚轮 144；流速三档等分（§10）。
+- **本期（C）**：只保留萃取参数（温度/流速/三时间）+ 海拔参考表；设备信息/本地数据移入“更多设置”；温度滚轮 176、时间滚轮 144；流速三档等分（§10）。
 
 ### 8.6 预约设置（A/B）
 
@@ -416,7 +420,7 @@ CREATE TABLE IF NOT EXISTS cups (
 
 - 设置页（`/setting`）：设备信息 `deviceInfo`（型号 `deviceModel`、`deviceNameTitle`、`firmwareVersion`、`hardwareVersion`、`manufacturerName` 厂家名称、`msTitle` Mac 地址）、`versionInformation` 版本信息、`firmwareUpgrade` 固件升级、`language` 语言、`protocolPrivacyStatement` 隐私声明、`protocolUserAgreement` 用户协议。
 - 设备名称修改：`deviceNameEdit` / 提示 / 1–20 字校验 / 重名 `nameIsExit`。
-- **本期（C）**：更多设置页展示设备名称、固件版本、硬件型号、演示测试、本地数据；无 OTA/语言/主题。
+- **本期（C）**：更多设置页展示设备名称、固件版本、硬件型号、本地数据；无 OTA/语言/主题。
 
 ### 8.11 用户中心 / 账号（A，本期不做）
 
@@ -462,13 +466,13 @@ CREATE TABLE IF NOT EXISTS cups (
 
 ### 10.1 范围
 
-- 做：设备列表（添加/搜索/连接/断开）、连接/初始化过渡、PCM 控制首页、个性设置（萃取参数）、预约设置、健康管理（杯数统计）、演示测试、本地持久化与清除。
-- 做（R5 追加）：**真实 BLE 接入**（扫描/连接/GATT/协议编解码/重试/协议回退），与“演示模式”互斥切换，见 §6.7。
+- 做：设备列表（添加/搜索/连接/断开）、连接/初始化过渡、PCM 控制首页、个性设置（萃取参数）、预约设置、健康管理（杯数统计）、本地持久化与清除。
+- 做：**真实 BLE 接入**（扫描/连接/GATT/协议编解码/重试/协议回退），见 §6.7。
 - 不做：OTA、账号/登录/注册、反馈/邮件/社群、多语言、产品说明在线阅读、主题切换、历史导出 Excel（用本地统计替代）、M14/M14Pro 设备。
 
 ### 10.2 设备与连接（C）
 
-- 唯一 Mock 设备 `PCM03S-MAX`，扫描只返回一台；已添加设备可多台（按 id 去重），列表始终保留“添加设备”行。
+- 扫描只列出受支持的 PCM03/M14 广播；已添加设备可多台（按 id 去重），列表始终保留“添加设备”入口。
 - 列表 → 连接过渡 → 控制首页；成功后清栈，不回列表；失败可重试/返回列表并保留卡片。
 - 断开需确认，断开后回列表；意外断连冻结数值、标记未连接，重连后回待机。
 
@@ -484,7 +488,7 @@ CREATE TABLE IF NOT EXISTS cups (
 ### 10.4 个性设置（C）
 
 - 只保留萃取参数：预设加热温度滚轮（**38–98℃**，模型值 100–208℉）、流速滑杆（0–4，低/中/高三等分）、预浸泡 0–20s、停顿 0–20s、萃取时间 **30–360s**（10s 步进）；底部保存。
-- 海拔参考表（演示数据）：0/1640/3281/4921/6561/8202/9842 m → 参考上限 ℃/℉；说明“海拔越高，沸点越低”。
+- 海拔参考表（参考数据）：0/1640/3281/4921/6561/8202/9842 m → 参考上限 ℃/℉；说明“海拔越高，沸点越低”。
 - 恢复默认在标题栏；工作态全部控件禁用；未连接保存提示后返回；保存失败保留草稿可重试。
 
 ### 10.5 预约设置（C）
@@ -498,11 +502,7 @@ CREATE TABLE IF NOT EXISTS cups (
 
 ### 10.7 更多设置（C）
 
-- 设备信息（名称/固件版本 1.0.7/硬件型号）、演示测试入口、本地数据（清除本地设置二次确认）。
-
-### 10.8 演示测试（C）
-
-- 五场景：扫描无设备、连接失败、蓝牙不可用、意外断连、参数保存失败；一次只激活一个，可“恢复正常”。
+- 设备信息（名称/固件版本/硬件型号）、本地数据（清除本地设置二次确认）。
 
 ### 10.9 持久化与清除（C）
 
@@ -513,17 +513,14 @@ CREATE TABLE IF NOT EXISTS cups (
 | 连接态 / 运行态 / 预约 | 不保留 |
 | 清除本地设置 | 二次确认 → 清空偏好与设备 → 断开 → 回未扫描列表 |
 
-### 10.10 Mock 数值与时序（C，集中在 `mock-config.ts`）
+### 10.10 参数范围与默认值（UI 约束）
 
 | 项 | 值 |
 |---|---|
-| 设备 | `PCM03S-MAX`，初始电量 80%，充电 false |
-| 温度 | 模型 100–208℉（界面 38–98℃），默认 60℃；环境温度 25℃；升温 1℃/s |
+| 温度 | 界面 38–98℃（℉ 模式 100–208），默认 60℃ |
 | 预浸泡 / 停顿 | 0–20s，默认 0，步进 1 |
 | 萃取时间 | 30–360s，步进 10，默认 30 |
 | 流速 | 0–4，步进 1，默认 0（低） |
-| 扫描 / 连接 / 初始化 | 1200ms / 800ms / 800ms |
-| 温度提交 / 保存 / 恢复默认 | 300ms / 400ms / 600ms |
 | 运行 tick | 1000ms；电量 -0.6%/s |
 | 低电量阈值 | 18% |
 | 杯数 | 完成萃取类 +1 |
@@ -544,8 +541,8 @@ CREATE TABLE IF NOT EXISTS cups (
 | 产品说明 | CDN/在线页面 | 不实现 | C |
 | 升级/OTA | 完整固件升级链路 | 不实现，仅展示固件版本 | C |
 | 账号/反馈/社群/语言/主题 | 完整实现 | 不实现（仅简体中文、跟随系统） | C |
-| 设备形态 | PCM03/M14/M14Pro/智能杯 | PCM03S-MAX（演示 Mock + 真实 BLE 两条路径） | C |
-| 权限 | 蓝牙/定位/存储权限 | 只申请 `ohos.permission.ACCESS_BLUETOOTH`（真实模式首次扫描/连接时）；演示模式不申请 | C |
+| 设备形态 | PCM03/M14/M14Pro/智能杯 | PCM03S-MAX（真实 BLE） | C |
+| 权限 | 蓝牙/定位/存储权限 | 只申请 `ohos.permission.ACCESS_BLUETOOTH`（首次扫描/连接时） | C |
 | 温度调节范围 | `DeviceMaxMinValue` 100–208℉，滚轮按原始华氏值对齐 100…208 | 模型沿用 100–208℉，滚轮按显示单位换算为 38–98℃（修正 APK 在 ℃ 下仍显示华氏数值的缺陷） | C（R5） |
 | 萃取时间上限 | AOT 默认 60–360s | 下限放宽到 30s（用户要求），上限 360s，10s 步进 | C（R5） |
 | 蓝牙命令负载 | 全量命令（含 M14 系列、OTA） | 只实现 PCM03S 的设备状态/温度/工作参数/工作状态/时间/杯数子集，其余命令保留命令号但标 B | C（R5） |
@@ -562,10 +559,10 @@ CREATE TABLE IF NOT EXISTS cups (
 5. 个性设置：滚轮/滑杆/海拔表；保存成功留页、失败保留草稿；恢复默认；工作中锁定。
 6. 预约：启用/时间/模式；到点自动开始；控制页摘要。
 7. 健康：周/月/年 + 周期切换；总杯数 = 图表合计；计数规则正确；持久化。
-8. 更多设置：连接方式开关（演示/真实）/设备信息/演示测试/清除本地设置；演示五场景可复现与恢复。
+8. 更多设置：设备信息/本地数据/清除本地设置（二次确认）。
 9. 参数口径：温度滚轮 38–98℃（℉ 模式 100–208），萃取 30–360s，流速 0–4 三档，预浸/停顿 0–20s。
-10. BLE：演示模式下无蓝牙权限请求；切到真实模式会申请 `ACCESS_BLUETOOTH`，拒绝后保持演示模式；协议层回环用例（帧往返/校验和/分包/两帧粘包/重同步/XOR）全部通过。
-11. 模拟数据有标识：演示模式控制页显示「演示数据」、卡片显示「模拟」，真实模式两者都不显示；无 APK 素材；无网络请求；深色模式与 1.3 倍字体可用。
+10. BLE：首次扫描/连接申请 `ACCESS_BLUETOOTH`，拒绝后提示并允许重试；协议层回环用例（帧往返/校验和/分包/两帧粘包/重同步/XOR）全部通过。
+11. 无 APK 素材；无网络请求；深色模式与 1.3 倍字体可用。
 
 ---
 
@@ -947,7 +944,7 @@ CREATE TABLE IF NOT EXISTS cups (
 
 | 类别 | 内容 |
 |---|---|
-| BLE 设备前缀 | `BL_PCM03`、`M14PRO` |
+| BLE 设备前缀 | `BL_PCM03`、`M14PRO`（真机：广播名为工厂名 `Hi-t-1292G0_405A`，厂商 ID `0xFFFF`、负载 `5a40b4a56678`） |
 | BLE UUID | `FFF0`、`FFF1`、`FFF2`、CCCD `00002902-0000-1000-8000-00805f9b34fb` |
 | 分包状态 | `FragStatus`：noFrag / fristPack / fraging / lastPack |
 | 命令重试 | `resendTimes=3`、`timeout=4`、`reSend/withCompleter/isClear` |

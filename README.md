@@ -1,74 +1,189 @@
-# HappyRun（鸿蒙）
+<div align="center">
 
-> PCM03S-MAX 咖啡机控制闭环的 HarmonyOS NEXT 原生复刻：发现 → 连接 → 控制 → 调参 → 断开/异常恢复。
-> 行为规格来自对原 APK 的逆向整理（**只提取行为与文案，不复用任何素材**），视觉用 ArkUI 原生重新设计。
+<img src="AppScope/resources/base/media/app_icon.png" width="112" alt="HappyRun Logo">
 
-| 项 | 值 |
+# HappyRun
+
+**PCM03S-MAX · HarmonyOS NEXT 咖啡机控制应用**
+
+发现 · 连接 · 控制 · 萃取 · 豆仓 · 记录
+
+[![HarmonyOS NEXT](https://img.shields.io/badge/HarmonyOS-NEXT-0A59F7?logo=harmonyos&logoColor=white)](https://developer.huawei.com/consumer/cn/harmonyos/)
+[![API](https://img.shields.io/badge/API-23%2B-2FB89A)](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/)
+[![Version](https://img.shields.io/badge/version-1.0.0-black)](https://github.com/sseaan/HappyRun/releases)
+[![BLE](https://img.shields.io/badge/BLE-PCM03S--MAX-E8793A)](AGENT.md)
+[![Build unsigned HAP](https://github.com/sseaan/HappyRun/actions/workflows/build-unsigned.yml/badge.svg)](https://github.com/sseaan/HappyRun/actions/workflows/build-unsigned.yml)
+
+[功能](#功能) · [截图](#截图) · [技术栈](#技术栈) · [快速开始](#快速开始) · [构建](#构建) · [文档](#文档) · [隐私](#隐私与安全)
+
+</div>
+
+## 简介
+
+HappyRun 是面向 PCM03S-MAX 咖啡机的原生 HarmonyOS NEXT 控制应用，围绕“本地优先、真实连接、顺手记录”设计：
+
+- **设备发现与连接**：BLE 扫描、广播匹配、连接过渡、重连与异常恢复；
+- **咖啡机控制**：温度环、三种工作模式、紧急停止、工作中参数锁定；
+- **豆仓管理**：书架/堆叠双视图、开封/拼配/烘焙度筛选、克价、剩余克数、赏味时间轴；
+- **豆子档案**：相册选图、CoreVisionKit 主体抠图、烘焙商、拼配成分、开封/冷藏状态时间轴；
+- **咖啡记录**：月历、今日咖啡因/糖/热量、容量 ml/oz、品类、评分与花费，全部手动记录；
+- **健康管理**：周/月/年杯数统计，与咖啡记录分开；
+- **本地优先**：无账号、无云端、无网络请求，数据仅保存在本机 Preferences 与沙箱文件。
+
+> 当前版本：`1.0.0`<br>
+> 最低兼容：HarmonyOS 6.1.0（API 23）<br>
+> 开发/测试环境：API 26 / Mate 80 Pro Max 模拟器 / PCM03S-MAX
+
+## 功能
+
+| 模块 | 主要能力 |
 |---|---|
-| 应用名 | HappyRun（包名 `com.happyrun.app`） |
-| 目标设备 | Huawei Mate 80 Pro Max（竖屏） / HarmonyOS NEXT |
-| 技术形态 | Stage 模型 + ArkTS / ArkUI，单 `entry` 模块 |
-| 工具链 | DevEco Studio 26.0.1.290 / SDK 26.0.1（API 26），兼容基线 6.1.0(23) |
-| 连接方式 | **演示模式**（本地模拟，默认）/ **真实 BLE**（`BL_PCM03` 前缀设备） |
+| **设备** | BLE 扫描、广播名/厂商数据匹配、添加设备、多设备列表、连接/重连、信号与电量 |
+| **控制** | 当前/预设温度、加热萃取/仅萃取/仅加热、紧急停止、状态机、℃/℉、退出/断连恢复 |
+| **豆仓** | 书架默认视图、堆叠视图滚动跟手展开、三组筛选、三种排序、剩余克数、熟成等效天数 |
+| **豆子** | 新增/编辑/详情、相册图片、主体抠图、克价、烘焙度、处理法、风味、烘焙商、拼配成分、存放状态时间轴 |
+| **记录** | 月历、最近 7 天/全月、今日摄入卡、咖啡记录列表/详情、手动咖啡因/糖/热量、品类与容量 |
+| **健康** | 周/月/年杯数统计、设备自然完成萃取后计杯 |
+| **设置** | 工作参数、预约、更多设置、本地数据清理；清理设备设置不误删豆仓/记录 |
+| **体验** | 底部悬浮导航、根页 Swiper、二级页 SLIDE_RIGHT、自定义底部菜单/详情卡片、沉浸光感降级 |
 
-## 文档
+其他能力：
 
-| 文件 | 作用 |
+- 真实 BLE 协议层：帧编解码、XOR 校验、分包重组、命令负载、链路状态机；
+- 豆子图片复制到应用沙箱，抠图输出透明 PNG，`canIUse` 不满足时回退原图；
+- 豆仓/记录独立偏好库，编码字段只追加，旧数据向后兼容；
+- 记录关联豆子时按 18g 扣减剩余，删除记录自动退回；
+- 无演示模式、无模拟设备、无网络权限。
+
+## 截图
+
+> 以下为当前 1.0.0 界面；设备页展示空态。
+
+| 设备 | 豆仓（堆叠） | 豆子详情 | 记录 |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-device.jpg" width="150" alt="设备列表"> | <img src="docs/screenshots/02-beans.jpg" width="150" alt="豆仓堆叠视图"> | <img src="docs/screenshots/04-bean-detail.jpg" width="150" alt="豆子详情"> | <img src="docs/screenshots/03-record.jpg" width="150" alt="记录页"> |
+
+## 技术栈
+
+| 层级 | 实现 |
 |---|---|
-| `PLAN.md` | 开发计划与里程碑状态 |
-| `docs/prototype.md` | 行为规格：页面、状态机、协议（含 BLE 帧格式与命令表）、302 条文案原文 |
-| `docs/design.md` | 视觉规范：令牌、沉浸光感、组件、状态视觉 |
-| `docs/decisions.md` | 决策台账与逐轮变更记录 |
-| `docs/release.md` | 发版流程、发版前检查清单、**真机待测项** |
+| UI | ArkTS / ArkUI 声明式 / HDS（`@kit.UIDesignKit`） |
+| 导航 | `HdsNavigation` + 根页 `Swiper` + `HdsNavDestination`（二级页 SLIDE_RIGHT） |
+| 数据 | Preferences：`happyrun_settings`（设备/参数/杯数）、`happyrun_beans`（豆仓/记录） |
+| 连接 | `@kit.ConnectivityKit` BLE：扫描、GATT、通知、MTU、时间戳握手 |
+| 图片 | PhotoViewPicker + CoreVisionKit `subjectSegmentation` + 沙箱文件 |
+| 材质 | `MaterialPolicy` 统一判断，HDS 材质不可用时回落 `CARD_BG` |
+| 构建 | hvigor / DevEco Studio / GitHub Actions |
 
-## 构建
+## 快速开始
+
+### 环境
+
+- DevEco Studio 6.1 或更高版本（当前 26.0.1.290）
+- HarmonyOS SDK API 23+（当前开发使用 API 26）
+- 已配置 HarmonyOS 模拟器或真机；真机需完成调试签名
+
+### 本地构建
 
 ```bash
-# 命令行构建 unsigned HAP（无需签名即可在模拟器安装）
 export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
 /Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw \
   --mode module -p product=default -p module=entry@default assembleHap --no-daemon
-# 产物：entry/build/default/outputs/default/entry-default-unsigned.hap
 ```
 
-真机安装需在 DevEco Studio 登录华为账号并生成调试/发布签名，见 `docs/release.md`。
+产物：
 
-## 自测
+```text
+entry/build/default/outputs/default/entry-default-signed.hap
+entry/build/default/outputs/default/entry-default-unsigned.hap
+```
 
-协议层（帧编解码 / XOR 变体 / 分包重组 / 命令包 / 链路状态机）用回环传输自测，**不依赖真机**：
+### 侧载安装
+
+```bash
+hdc install -r entry/build/default/outputs/default/entry-default-signed.hap
+```
+
+### 首次使用
+
+1. 在「设备」点加号扫描附近的 PCM03S-MAX，添加并连接；
+2. 在「豆仓」添加咖啡豆，按需上传图片/抠图、设置存放状态；
+3. 在「记录」点右下角加号记录一杯咖啡；关联豆子会扣减 18g；
+4. 控制页「健康管理」查看杯数统计，「个性设置/预约/更多设置」调整设备。
+
+## 构建
+
+### unsigned HAP
+
+仓库内置 [`Build unsigned HAP`](.github/workflows/build-unsigned.yml)：
+
+- push / pull request / 手动触发；
+- 使用 `setup-ohos` 安装 HarmonyOS SDK；
+- 自动移除本地 `signingConfig`；
+- 构建并上传 `happyrun-unsigned-hap` Artifact。
+
+这条路径不接触证书和密码，适合构建留档和后续本地签名。
+
+> 注意：HarmonyOS 安装要求 HAP 签名；直接 `hdc install` 安装 unsigned HAP 会报 `9568332 install sign info inconsistent`，请用 DevEco/本地自动签名重新签名后再侧载。详细流程见 [`docs/release.md`](docs/release.md)。
+
+### 协议自测
 
 ```bash
 ./scripts/run-protocol-tests.sh
 ```
 
-脚本优先使用 DevEco 自带的 TypeScript，找不到时回退到 `npx`。
+覆盖帧编解码、XOR 变体、分包重组、命令包、链路状态机与 ADV 扫描匹配，不依赖真机。
 
-## CI 与发版
+### CI
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `protocol-tests` | push / PR | 跑协议层自测 |
+| `protocol-tests` | push / PR | 协议层自测 |
 | `beta-build` | 标签 `v*-beta*` / 手动 | 构建 unsigned HAP/APP → 预发布 Release |
 | `release-build` | 标签 `v*`（非 beta）/ 手动 | 构建 unsigned HAP/APP → 正式 Release |
 
-CI 侧不保存任何签名材料，产物均为 `unsigned`；签名与上架步骤见 `docs/release.md`。
+CI 侧不保存任何签名材料，产物均为 `unsigned`；签名与上架步骤见 [`docs/release.md`](docs/release.md)。
 
-## 目录
+### 项目结构
 
-```
+```text
 entry/src/main/ets/
-├─ pages/          设备列表 / 搜索 / 连接过渡 / 控制首页 / 个性设置 / 预约 / 健康 / 更多设置 / 演示测试
-├─ components/     温度环、模式按钮、磁贴、电量环、悬浮操作栏等
-├─ viewmodels/     DeviceListVM / ConnectVM / ControlVM / SettingVM / CupStatsVM / AppointmentVM
-├─ domain/         状态机与枚举、参数与单位换算、演示数值唯一来源
-├─ services/       设备接入门面 + BLE 协议层（帧/命令/链路/传输）+ 持久化
-└─ common/         主题令牌、文案映射、路由、材质策略
+├── ability/        UIAbility 入口、存储与 BLE 初始化
+├── common/         主题令牌、路由、材质策略、HDS 标题栏
+├── components/     温度环、模式按钮、磁贴、电量环、悬浮导航、底部卡片
+├── domain/         豆子、咖啡记录、设备状态机、参数换算、固定配置
+├── pages/          设备/连接/控制/豆仓/豆子/记录/设置/预约/健康管理
+├── services/       BLE 协议层、设备接入门面、持久化、豆子图片入库
+└── viewmodels/     页面状态、业务流程编排、跨页刷新信号
 ```
 
-分层规则：**页面 → ViewModel → Domain/Service**；页面不持有计时器，`domain` 不依赖 UI，`services` 不依赖页面。
+分层规则：**页面 → ViewModel → Domain/Service**；页面不持有计时器，`domain` 不依赖 UI，`services` 不依赖页面。更完整的执行标准见 [`AGENT.md`](AGENT.md)。
 
-## 合规
+## 隐私与安全
 
-- 全部视觉素材自制（`scripts/generate_icon.py` 生成图标），不使用 APK 的图片、图标、音效。
-- 演示数值集中在 `domain/mock-config.ts`，界面在演示模式下有「模拟 / 演示数据」标识。
-- 只申请 `ohos.permission.ACCESS_BLUETOOTH`（真实模式按需申请），无网络请求。
+- 不申请网络权限，不发起网络请求；无账号、无云端、无统计 SDK；
+- 只申请 `ohos.permission.ACCESS_BLUETOOTH`（真实 BLE 按需申请）；
+- 豆仓、咖啡记录、图片仅保存在本机 Preferences 与沙箱目录；
+- 清理设备设置不会删除豆仓/记录；清空前二次确认；
+- 不使用原 APK 的图片、图标、音效；图标与默认豆袋由仓库脚本/ArkUI 绘制；
+- 设备协议来自逆向整理与真机日志，不包含厂商凭据或账号信息。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [`AGENT.md`](AGENT.md) | 执行标准：计划、决策、规则、质量门、发版流程 |
+| [`docs/design.md`](docs/design.md) | 设计基线：令牌、材质、组件、页面结构、动效 |
+| [`docs/prototype.md`](docs/prototype.md) | 行为规格、状态机、BLE 协议、文案原文 |
+| [`docs/release.md`](docs/release.md) | 签名、构建、CI、发版检查清单与真机待测项 |
+
+## 致谢
+
+- **HarmonyOS / ArkUI / HDS**：系统能力与组件基础；
+- **GDUT-Helper**：README 结构、CI 出包与发版流程参考；
+- **PCM03S-MAX 逆向资料与真机日志**：设备协议与状态机行为参考（不使用原始素材）；
+- 所有参与测试、反馈与提供设备样本的朋友。
+
+## 说明
+
+HappyRun 与 PCM03S-MAX 厂商无隶属关系；设备协议可能随固件调整，请以实际设备为准。仓库当前未附带开源许可证文件，如需复用代码请先联系作者确认授权。
