@@ -6,6 +6,8 @@ import { BeanImageService } from '../services/bean-image';
 
 const VIEW_STACK: number = 0;
 const VIEW_SHELF: number = 1;
+/** 叠放 -> 展开所需的手指滚动距离（vp）；页面底部同时预留同等行程。 */
+const STACK_EXPAND_DISTANCE: number = 160;
 
 const SORT_RECENT: number = 0;
 const SORT_ROAST_DATE: number = 1;
@@ -56,9 +58,10 @@ export struct BeanCellarPage {
   @State private beans: Bean[] = [];
   @State private allBeans: Bean[] = [];
   @State private pageEpoch: boolean = false;
-  @State private stackExpanded: boolean = false;
+  @State private stackProgress: number = 0;
   @State private stackAnimating: boolean = false;
-  private allowStackExpand: boolean = false;
+  private stackSnapping: boolean = false;
+  private lastStackOffset: number = -1;
   private pageScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
@@ -120,47 +123,75 @@ export struct BeanCellarPage {
 
   private selectView(mode: number): void {
     this.viewMode = mode;
-    // 切换视图时回到顶部并强制叠放态，避免沿用上一视图的滚动位置误触发展开。
-    this.stackExpanded = false;
+    // 切换视图时回到顶部并复位堆叠进度。
+    this.stackProgress = 0;
     this.stackAnimating = false;
-    this.allowStackExpand = false;
+    this.stackSnapping = false;
+    this.lastStackOffset = -1;
     this.pageScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
   }
 
   private stackStep(): number {
-    return this.stackExpanded
-      ? AppTheme.BEAN_CARD_HEIGHT + AppTheme.SPACE_MD
-      : AppTheme.BEAN_CARD_STEP;
+    const expandedStep: number = AppTheme.BEAN_CARD_HEIGHT + AppTheme.SPACE_MD;
+    return AppTheme.BEAN_CARD_STEP
+      + (expandedStep - AppTheme.BEAN_CARD_STEP) * this.stackProgress;
   }
 
   private stackHeight(): number {
     return AppTheme.BEAN_CARD_HEIGHT + (this.beans.length - 1) * this.stackStep();
   }
 
-  private setStackExpanded(expanded: boolean): void {
+  /** 滚动距离直接映射为展开进度，卡片间距随手指连续变化。 */
+  private onStackScroll(): void {
+    if (this.viewMode !== VIEW_STACK || this.stackSnapping) {
+      return;
+    }
+    const offset: number = this.pageScroller.currentOffset().yOffset;
+    if (this.lastStackOffset < 0) {
+      this.lastStackOffset = offset;
+      return;
+    }
+    const delta: number = offset - this.lastStackOffset;
+    this.lastStackOffset = offset;
+    if (Math.abs(delta) < 0.01) {
+      return;
+    }
+    const next: number = Math.max(0, Math.min(1,
+      this.stackProgress + delta / STACK_EXPAND_DISTANCE));
+    if (Math.abs(next - this.stackProgress) > 0.0005) {
+      this.stackProgress = next;
+    }
+  }
+
+  private animateStackProgress(target: number): void {
+    if (this.stackSnapping || Math.abs(target - this.stackProgress) < 0.001) {
+      return;
+    }
+    this.stackSnapping = true;
     this.stackAnimating = true;
     this.getUIContext().animateTo({
-      duration: 320,
+      duration: 240,
       curve: Curve.EaseOut,
       onFinish: () => {
+        this.stackSnapping = false;
         this.stackAnimating = false;
+        // 吸附动画改变了内容高度，重置基准，避免下一次手势跳变。
+        this.lastStackOffset = this.pageScroller.currentOffset().yOffset;
       }
     }, () => {
-      this.stackExpanded = expanded;
+      this.stackProgress = target;
     });
   }
 
   private onPageScrollStop(): void {
-    if (this.viewMode !== VIEW_STACK || !this.allowStackExpand) {
+    if (this.viewMode !== VIEW_STACK || this.stackSnapping) {
       return;
     }
-    const offset: number = this.pageScroller.currentOffset().yOffset;
-    if (!this.stackExpanded && offset > 12) {
-      this.setStackExpanded(true);
-    } else if (this.stackExpanded && offset <= 2) {
-      this.setStackExpanded(false);
-    }
-    this.allowStackExpand = false;
+    this.animateStackProgress(this.stackProgress >= 0.5 ? 1 : 0);
+  }
+
+  private toggleStack(): void {
+    this.animateStackProgress(this.stackProgress >= 0.5 ? 0 : 1);
   }
 
   private selectSort(mode: number): void {
@@ -703,7 +734,6 @@ export struct BeanCellarPage {
     .backgroundColor(this.paletteColor(index))
     .borderRadius(AppTheme.CARD_RADIUS)
     .shadow({ radius: 12, color: alphaColor('#000000', 0.16), offsetY: 4 })
-    .offset({ y: index * AppTheme.BEAN_CARD_STEP })
     .accessibilityText(bean.name)
     .gesture(LongPressGesture().onAction(() => {
       this.confirmDelete(bean);
@@ -924,7 +954,7 @@ export struct BeanCellarPage {
         } else {
           if (this.viewMode === VIEW_STACK) {
             this.stackView()
-            if (!this.stackExpanded) {
+            if (this.stackProgress < 0.5) {
               Row({ space: AppTheme.SPACE_XS }) {
                 SymbolGlyph($r('sys.symbol.chevron_up'))
                   .fontSize(AppTheme.FONT_TINY)
@@ -938,7 +968,7 @@ export struct BeanCellarPage {
               .justifyContent(FlexAlign.Center)
               .visibility(this.stackAnimating ? Visibility.Hidden : Visibility.Visible)
               .onClick(() => {
-                this.setStackExpanded(true);
+                this.toggleStack();
               })
             } else {
               Row({ space: AppTheme.SPACE_XS }) {
@@ -954,7 +984,7 @@ export struct BeanCellarPage {
               .justifyContent(FlexAlign.Center)
               .visibility(this.stackAnimating ? Visibility.Hidden : Visibility.Visible)
               .onClick(() => {
-                this.setStackExpanded(false);
+                this.toggleStack();
               })
             }
           } else {
@@ -974,6 +1004,7 @@ export struct BeanCellarPage {
         right: AppTheme.PAGE_PADDING,
         top: this.topInset(),
         bottom: AppTheme.CONTENT_BOTTOM_INSET_TABS
+          + (this.viewMode === VIEW_STACK ? STACK_EXPAND_DISTANCE : 0)
       })
     }
     .width('100%')
@@ -986,10 +1017,8 @@ export struct BeanCellarPage {
         this.syncBeans();
       }
     })
-    .onTouch((event: TouchEvent) => {
-      if (event.type === TouchType.Move && this.viewMode === VIEW_STACK) {
-        this.allowStackExpand = true;
-      }
+    .onDidScroll(() => {
+      this.onStackScroll();
     })
     .onScrollStop(() => {
       this.onPageScrollStop();
