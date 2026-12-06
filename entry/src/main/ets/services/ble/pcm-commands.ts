@@ -70,17 +70,38 @@ export class PcmPacket {
 export class PcmDeviceSnapshot {
   readonly battery: number;
   readonly chargeState: number;
-  readonly temperatureF: number;
+  /** 设备上报的目标/预设温度（华氏，真机实测与 0x15 回包的预设值一致）。 */
+  readonly targetTempF: number;
+  /** 当前温度（**摄氏度**，真机实测：0x22 = 34℃。不能当华氏用）。 */
+  readonly temperatureC: number;
   readonly state: number;
   readonly errorCode: number;
 
-  constructor(battery: number, chargeState: number, temperatureF: number, state: number,
-    errorCode: number) {
+  constructor(battery: number, chargeState: number, targetTempF: number, temperatureC: number,
+    state: number, errorCode: number) {
     this.battery = battery;
     this.chargeState = chargeState;
-    this.temperatureF = temperatureF;
+    this.targetTempF = targetTempF;
+    this.temperatureC = temperatureC;
     this.state = state;
     this.errorCode = errorCode;
+  }
+}
+
+/**
+ * 设备信息（0x08 回包，真机实测两段分片合并后）：
+ *   25 | 05 "0.0.2" | 05 "0.0.2" | 0a "PCM03SMAXP" | 09 00 00 00 00 00
+ * 即「总长 + 若干 `长度前缀字符串`」，按顺序是 固件版本 / 硬件版本 / 型号。
+ */
+export class PcmDeviceInfo {
+  readonly firmware: string;
+  readonly hardware: string;
+  readonly model: string;
+
+  constructor(firmware: string, hardware: string, model: string) {
+    this.firmware = firmware;
+    this.hardware = hardware;
+    this.model = model;
   }
 }
 
@@ -166,15 +187,22 @@ export class PcmCommands {
    * `[年, 月, 日, 时, 分, 秒, 星期]`；连接初始化时先发此包作为时间戳握手，
    * 失败即 `DeviceConnectionFailure.timestampTimeout`。
    */
+  /**
+   * 时间包。
+   * 真机实测（官方 App 抓包 2026-12-06 16:40:10 周日）：
+   *   payload = [0x07, 0x0c, 0x06, 0x06, 0x10, 0x28, 0x0a]
+   *   → [星期(1-7，周日=7), 月, 日, 年-2020, 时, 分, 秒]
+   * 旧实现按 [年%100, 月, 日, 时, 分, 秒, 星期] 排，设备会静默不认。
+   */
   static setTime(date: Date): PcmPacket {
     return new PcmPacket(PcmCommandId.SET_TIME, [
-      date.getFullYear() % 100,
+      date.getDay() === 0 ? 7 : date.getDay(),
       date.getMonth() + 1,
       date.getDate(),
+      date.getFullYear() - 2020,
       date.getHours(),
       date.getMinutes(),
-      date.getSeconds(),
-      date.getDay() === 0 ? 7 : date.getDay()
+      date.getSeconds()
     ]);
   }
 
@@ -218,11 +246,21 @@ export class PcmCommands {
   // —— 解析类 ——
 
   /** 设备状态：`[?, 电量, 充电态, 温度(℉), 工作状态, 错误码, …]`（A）。 */
+  /**
+   * 设备状态回包（真机实测 `7e 00 0b c5 00 01 55 c4 22 00 00`）：
+   *   [0] 充电状态（1 = 充电中，官方 App 显示充电图标）
+   *   [1] 电量百分比（0x55 = 85%）
+   *   [2] 目标/预设温度（0xc4 = 196℉，与 0x15 回包的 197℉ 同量级）
+   *   [3] 当前温度（**℃**，0x22 = 34）
+   *   [4] 工作状态（0 = 空闲/待机）
+   *   [5] 错误码
+   */
   static parseDeviceState(payload: number[]): PcmDeviceSnapshot | null {
     if (payload.length < 6) {
       return null;
     }
-    return new PcmDeviceSnapshot(payload[1], payload[2], payload[3], payload[4], payload[5]);
+    const chargeState: number = payload[0] <= 2 ? payload[0] : 0;
+    return new PcmDeviceSnapshot(payload[1], chargeState, payload[2], payload[3], payload[4], payload[5]);
   }
 
   /** 温度设置：`[最低℉, 最高℉, 预设℉]`（A）。 */
@@ -231,6 +269,50 @@ export class PcmCommands {
       return null;
     }
     return new PcmTempSetting(payload[0], payload[1], payload[2]);
+  }
+
+  /**
+   * 解析 0x08 设备信息：跳过首字节总长，然后按 `长度前缀 + ASCII` 逐个取字符串。
+   * 缺少字符串时用已有字段兜底，保证界面不会空白。
+   */
+  static parseDeviceInfo(payload: number[]): PcmDeviceInfo | null {
+    if (payload.length < 3) {
+      return null;
+    }
+    const strings: string[] = [];
+    let index: number = 0;
+    // 首字节是「后面字段的总长度」：能对上才跳过（真机为 0x19 = 25）。
+    if (payload[0] === payload.length - 5) {
+      index = 1;
+    }
+    while (index < payload.length) {
+      const length: number = payload[index];
+      if (length === 0 || index + 1 + length > payload.length) {
+        break;
+      }
+      let text: string = '';
+      let printable: boolean = true;
+      for (let cursor = index + 1; cursor <= index + length; cursor++) {
+        const code: number = payload[cursor];
+        if (code < 0x20 || code > 0x7e) {
+          printable = false;
+          break;
+        }
+        text += String.fromCharCode(code);
+      }
+      if (!printable) {
+        break;
+      }
+      strings.push(text);
+      index += length + 1;
+    }
+    const firmware: string = strings.length > 0 ? strings[0] : '';
+    const hardware: string = strings.length > 1 ? strings[1] : '';
+    const model: string = strings.length > 2 ? strings[2] : '';
+    if (firmware.length === 0 && hardware.length === 0 && model.length === 0) {
+      return null;
+    }
+    return new PcmDeviceInfo(firmware, hardware, model);
   }
 
   /** 工作参数：12 字节，三段 (min,max,value) + 流速上下限（B）。 */

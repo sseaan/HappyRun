@@ -1,15 +1,24 @@
 import { ConnectFailure } from '../../domain/device-state';
-import { BleConstants, BleScanDevice, ProtocolMode } from './ble-constants';
+import { BleConstants, BleScanDevice, FragStatus, ProtocolMode } from './ble-constants';
 import { BleTransport } from './ble-transport';
 import { FrameFragmenter, FrameReassembler, PcmFrame, PcmFrameCodec } from './pcm-frame';
 import {
   PcmCommands,
+  PcmDeviceInfo,
   PcmDeviceSnapshot,
   PcmPacket,
   PcmTempSetting,
   PcmWorkParams,
   toPcmMode
 } from './pcm-commands';
+
+/**
+ * 链路层日志：用 console 输出并带 `HappyRunBle` 前缀。
+ * 这样协议层不依赖 HarmonyOS 的 hilog 模块，能在 node 下跑协议自测。
+ */
+function linkLog(message: string): void {
+  console.info('HappyRunBle: ' + message);
+}
 
 /** 连接/初始化阶段（与 ConnectPage 的两段式进度对应）。 */
 export enum LinkStage {
@@ -63,6 +72,8 @@ export class PcmLink {
   private lostListener: LinkLostListener | null = null;
   private lastSnapshot: PcmDeviceSnapshot | null = null;
   private connected: boolean = false;
+  private fragmentCommand: number = -1;
+  private fragmentPayload: number[] = [];
 
   constructor(transport: BleTransport) {
     this.transport = transport;
@@ -116,10 +127,11 @@ export class PcmLink {
       throw new Error(String(ConnectFailure.BLUETOOTH_OFF));
     }
     this.stage = LinkStage.CONNECTING;
-    const connected: boolean = await this.transport.connect(deviceId);
-    if (!connected) {
+    const failure: number = await this.transport.connect(deviceId);
+    if (failure !== ConnectFailure.NONE) {
       this.stage = LinkStage.FAILED;
-      throw new Error(String(ConnectFailure.SERVICES_UNAVAILABLE));
+      // 传输层已区分“链路没连上 / 服务特征缺失 / 通知订阅失败”，直接透传。
+      throw new Error(String(failure));
     }
     this.connected = true;
     this.reassembler.reset();
@@ -163,6 +175,11 @@ export class PcmLink {
 
   tempSetting: PcmTempSetting | null = null;
   workParams: PcmWorkParams | null = null;
+  deviceInfoValue: PcmDeviceInfo | null = null;
+
+  deviceInfo(): PcmDeviceInfo | null {
+    return this.deviceInfoValue;
+  }
 
   async setTemperature(fahrenheit: number): Promise<boolean> {
     return this.send(PcmCommands.setTemperature(fahrenheit));
@@ -222,18 +239,23 @@ export class PcmLink {
    * 先试新协议 + XOR，再回退 legacy。
    */
   private async handshake(): Promise<boolean> {
+    // 真机实测顺序：0x7F + 普通校验和（官方 App 行为）→ 0x7F + XOR 尾巴（旧固件）→ 0x7E legacy。
     this.protocolMode = ProtocolMode.TRYING_NEW;
-    const sent: boolean = await this.send(PcmCommands.setTime(new Date()));
-    if (sent) {
-      this.protocolMode = ProtocolMode.XOR;
+    if (await this.send(PcmCommands.setTime(new Date()))) {
+      linkLog('handshake ok: new protocol (0x7F, plain checksum)');
       return true;
     }
-    this.protocolMode = ProtocolMode.TRYING_LEGACY;
-    const legacy: boolean = await this.send(PcmCommands.setTime(new Date()));
-    if (legacy) {
-      this.protocolMode = ProtocolMode.LEGACY;
+    this.protocolMode = ProtocolMode.XOR;
+    if (await this.send(PcmCommands.setTime(new Date()))) {
+      linkLog('handshake ok: new protocol + XOR suffix');
       return true;
     }
+    this.protocolMode = ProtocolMode.LEGACY;
+    if (await this.send(PcmCommands.setTime(new Date()))) {
+      linkLog('handshake ok: legacy 0x7E');
+      return true;
+    }
+    linkLog('handshake failed: no ack for 0x04 in any protocol mode');
     return false;
   }
 
@@ -241,6 +263,8 @@ export class PcmLink {
   private async readInitialConfig(): Promise<void> {
     await this.send(PcmCommands.readTempSetting());
     await this.send(PcmCommands.readWorkParams());
+    await this.send(PcmCommands.readDeviceInfo());
+    await this.send(PcmCommands.readTodayCups());
     await this.send(PcmCommands.readDeviceState());
   }
 
@@ -262,12 +286,18 @@ export class PcmLink {
 
   // —— 收发 ——
 
+  /** 只有显式 XOR 模式才追加 4 字节尾巴（真机实测：官方 App 默认不发尾巴）。 */
   private usesXor(): boolean {
-    return this.protocolMode === ProtocolMode.TRYING_NEW || this.protocolMode === ProtocolMode.XOR;
+    return this.protocolMode === ProtocolMode.XOR;
+  }
+
+  /** 发送魔数：新协议 0x7F，legacy 0x7E（真机实测：App 一律用 0x7F 发送，设备用 0x7E 回包）。 */
+  private usesNewMagic(): boolean {
+    return this.protocolMode !== ProtocolMode.LEGACY;
   }
 
   private buildFrame(packet: PcmPacket): number[] {
-    let frame: number[] = PcmFrameCodec.build(packet.command, packet.payload, this.usesXor());
+    let frame: number[] = PcmFrameCodec.build(packet.command, packet.payload, this.usesNewMagic());
     if (this.usesXor()) {
       const rolling: number = this.rollingCode;
       this.rollingCode = this.rollingCode >= BleConstants.ROLLING_CODE_MAX
@@ -374,6 +404,30 @@ export class PcmLink {
     if (parsed === null) {
       return;
     }
+    // 长度高字节高 2 位是分片状态：0x40 首片、0x80 中间片、0xC0 末片（真机实测）。
+    const fragment: number = (parsed.raw[1] >> 6) & 0x03;
+    if (fragment === FragStatus.FIRST_PACK) {
+      this.fragmentCommand = parsed.command;
+      this.fragmentPayload = parsed.payload.slice(0);
+      return;
+    }
+    if (fragment === FragStatus.FRAGING) {
+      if (this.fragmentCommand === parsed.command) {
+        this.fragmentPayload = this.fragmentPayload.concat(parsed.payload);
+      }
+      return;
+    }
+    if (fragment === FragStatus.LAST_PACK) {
+      if (this.fragmentCommand === parsed.command) {
+        const merged: number[] = this.fragmentPayload.concat(parsed.payload);
+        this.fragmentCommand = -1;
+        this.fragmentPayload = [];
+        this.dispatch(new PcmFrame(parsed.command, merged, parsed.raw));
+        return;
+      }
+      this.dispatch(parsed);
+      return;
+    }
     this.dispatch(parsed);
   }
 
@@ -396,6 +450,11 @@ export class PcmLink {
       const params: PcmWorkParams | null = PcmCommands.parseWorkParams(frame.payload);
       if (params !== null) {
         this.workParams = params;
+      }
+    } else if (frame.command === 0x08) {
+      const info: PcmDeviceInfo | null = PcmCommands.parseDeviceInfo(frame.payload);
+      if (info !== null) {
+        this.deviceInfoValue = info;
       }
     }
     const entry: PendingCommand | undefined = this.pending.get(frame.command);

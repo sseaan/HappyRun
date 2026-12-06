@@ -26,12 +26,12 @@ export class LoopbackBleTransport implements BleTransport {
     this.scanListener = null;
   }
 
-  async connect(deviceId: string): Promise<boolean> {
+  async connect(deviceId: string): Promise<number> {
     const listener = this.connectionListener;
     if (listener !== null) {
       listener(true, 2);
     }
-    return true;
+    return 0;
   }
 
   async disconnect(): Promise<void> {
