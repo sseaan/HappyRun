@@ -1,7 +1,7 @@
 {
   "name": "entry",
   "version": "1.0.0",
-  "description": "HappyRun entry module: PCM03S-MAX mock control loop.",
+  "description": "HappyRun entry module: PCM03S-MAX control, bean cellar and coffee log.",
   "main": "",
   "author": "",
   "license": "",

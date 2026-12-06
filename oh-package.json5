@@ -2,7 +2,7 @@
   "modelVersion": "26.0.1",
   "name": "happyrun",
   "version": "1.0.0",
-  "description": "HappyRun for HarmonyOS NEXT: local mock prototype for the PCM03S-MAX coffee machine.",
+  "description": "Native HarmonyOS NEXT controller for the PCM03S-MAX coffee machine.",
   "dependencies": {},
   "devDependencies": {}
 }
