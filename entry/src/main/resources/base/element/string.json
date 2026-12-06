@@ -325,46 +325,6 @@
       "value": "设备电量低，请尽快充电，代码：05"
     },
     {
-      "name": "demoTestsTitle",
-      "value": "演示测试"
-    },
-    {
-      "name": "demoTestsNotice",
-      "value": "以下场景均为本地模拟，仅用于演示与回归，不代表真实设备能力。"
-    },
-    {
-      "name": "demoScenarioNoDevice",
-      "value": "扫描无设备"
-    },
-    {
-      "name": "demoScenarioConnectFail",
-      "value": "连接失败"
-    },
-    {
-      "name": "demoScenarioBluetoothOff",
-      "value": "蓝牙不可用"
-    },
-    {
-      "name": "demoScenarioDisconnect",
-      "value": "意外断连"
-    },
-    {
-      "name": "demoScenarioSaveFail",
-      "value": "参数保存失败"
-    },
-    {
-      "name": "demoRestoreNormal",
-      "value": "恢复正常"
-    },
-    {
-      "name": "demoInactive",
-      "value": "未启用"
-    },
-    {
-      "name": "simulationTag",
-      "value": "模拟"
-    },
-    {
       "name": "materialEnabled",
       "value": "沉浸光感已开启"
     },
@@ -405,48 +365,12 @@
       "value": "正在读取设备设置，请稍候…"
     },
     {
-      "name": "demoScenarioNoDeviceDesc",
-      "value": "扫描结束后列表显示空态"
-    },
-    {
-      "name": "demoScenarioConnectFailDesc",
-      "value": "连接过渡页显示超时失败，可重试或返回"
-    },
-    {
-      "name": "demoScenarioBluetoothOffDesc",
-      "value": "连接前拦截并提示蓝牙已关闭"
-    },
-    {
-      "name": "demoScenarioDisconnectDesc",
-      "value": "运行中立即冻结倒计时、温度与电量"
-    },
-    {
-      "name": "demoScenarioSaveFailDesc",
-      "value": "保存失败，草稿保留并可重试"
-    },
-    {
-      "name": "demoScenarioHint",
-      "value": "点按行启用场景，同一时刻只生效一个。"
-    },
-    {
       "name": "localDataSectionTitle",
       "value": "本地数据"
     },
     {
       "name": "clearTitle",
       "value": "清除"
-    },
-    {
-      "name": "materialWalkthroughTitle",
-      "value": "沉浸光感材质（走查）"
-    },
-    {
-      "name": "materialWalkthroughDesc",
-      "value": "关闭材质后所有控件应仍然可见、可点"
-    },
-    {
-      "name": "healthTitle",
-      "value": "健康管理"
     },
     {
       "name": "cupStatsTotal",
@@ -462,15 +386,11 @@
     },
     {
       "name": "cupStatsNotice",
-      "value": "统计来自本地模拟运行，仅用于演示。"
+      "value": "统计来自本机记录，仅保存在本地。"
     },
     {
       "name": "presetTemperatureCaption",
       "value": "预设温度"
-    },
-    {
-      "name": "countdownRemaining",
-      "value": "剩余"
     },
     {
       "name": "addDevice",
@@ -479,10 +399,6 @@
     {
       "name": "myDevices",
       "value": "我的设备"
-    },
-    {
-      "name": "searchDeviceTitle",
-      "value": "搜索设备"
     },
     {
       "name": "emptyDeviceHint",
@@ -521,22 +437,6 @@
       "value": "设备名称"
     },
     {
-      "name": "phaseHeating",
-      "value": "加热中"
-    },
-    {
-      "name": "phasePreSoak",
-      "value": "预浸泡中"
-    },
-    {
-      "name": "phaseStandstill",
-      "value": "停顿中"
-    },
-    {
-      "name": "phaseExtraction",
-      "value": "萃取中"
-    },
-    {
       "name": "referenceTitle",
       "value": "海拔参考值"
     },
@@ -558,7 +458,7 @@
     },
     {
       "name": "altitudeNotice",
-      "value": "海拔越高，水的沸点越低，参考上限随之下降（演示数据）。"
+      "value": "海拔越高，水的沸点越低，参考上限随之下降（参考数据）。"
     },
     {
       "name": "appointmentHint",
@@ -597,30 +497,6 @@
       "value": "用于扫描并连接附近的咖啡机"
     },
     {
-      "name": "linkModeSectionTitle",
-      "value": "连接方式"
-    },
-    {
-      "name": "linkModeMock",
-      "value": "演示模式"
-    },
-    {
-      "name": "linkModeBle",
-      "value": "真实蓝牙"
-    },
-    {
-      "name": "linkModeMockHint",
-      "value": "本地模拟设备与运行时序，无需蓝牙权限"
-    },
-    {
-      "name": "linkModeBleHint",
-      "value": "扫描并连接附近真实的 PCM03S 系列设备"
-    },
-    {
-      "name": "linkModeSwitched",
-      "value": "已切换连接方式，请重新搜索设备"
-    },
-    {
       "name": "bleUnavailable",
       "value": "蓝牙不可用，请检查系统蓝牙开关"
     },
@@ -653,8 +529,932 @@
       "value": "长按设备卡片可删除"
     },
     {
-      "name": "simulationDataTag",
-      "value": "演示数据"
+      "name": "bleScanFailed",
+      "value": "无法启动蓝牙扫描，请检查系统蓝牙开关后重试"
+    },
+    {
+      "name": "bleNearbyUnsuitable",
+      "value": "附近有 %d 个蓝牙设备，但都不是受支持的机型"
+    },
+    {
+      "name": "phaseHeating",
+      "value": "加热中"
+    },
+    {
+      "name": "phaseExtraction",
+      "value": "制作中"
+    },
+    {
+      "name": "phasePreSoak",
+      "value": "预浸泡中"
+    },
+    {
+      "name": "phaseStandstill",
+      "value": "停顿中"
+    },
+    {
+      "name": "deviceTab",
+      "value": "设备"
+    },
+    {
+      "name": "beanTab",
+      "value": "豆仓"
+    },
+    {
+      "name": "recordTab",
+      "value": "记录"
+    },
+    {
+      "name": "beanCellarTitle",
+      "value": "豆仓"
+    },
+    {
+      "name": "beanAddTitle",
+      "value": "添加豆子"
+    },
+    {
+      "name": "beanEditTitle",
+      "value": "编辑豆子"
+    },
+    {
+      "name": "beanAddAction",
+      "value": "添加豆子"
+    },
+    {
+      "name": "beanEmptyHint",
+      "value": "还没有豆子，点加号记录第一支豆子"
+    },
+    {
+      "name": "beanSaved",
+      "value": "豆子已保存"
+    },
+    {
+      "name": "beanDeleted",
+      "value": "豆子已删除"
+    },
+    {
+      "name": "beanDeleteTip",
+      "value": "是否删除这支豆子？"
+    },
+    {
+      "name": "beanNameRequired",
+      "value": "请输入豆子名称"
+    },
+    {
+      "name": "beanGramsRequired",
+      "value": "请输入大于 0 的克数"
+    },
+    {
+      "name": "beanPriceInvalid",
+      "value": "请输入有效的价格"
+    },
+    {
+      "name": "beanFlavorHint",
+      "value": "输入风味，回车添加"
+    },
+    {
+      "name": "beanListLongPressHint",
+      "value": "点按查看详情，长按删除"
+    },
+    {
+      "name": "beanNoMatch",
+      "value": "没有符合筛选条件的豆子"
+    },
+    {
+      "name": "beanGramUnit",
+      "value": "g"
+    },
+    {
+      "name": "beanPerGramUnit",
+      "value": "元/克"
+    },
+    {
+      "name": "beanNameLabel",
+      "value": "豆子名称"
+    },
+    {
+      "name": "beanGramsLabel",
+      "value": "克数（g）"
+    },
+    {
+      "name": "beanPriceLabel",
+      "value": "价格（元）"
+    },
+    {
+      "name": "beanOriginLabel",
+      "value": "产地"
+    },
+    {
+      "name": "beanRoastLabel",
+      "value": "烘焙度"
+    },
+    {
+      "name": "beanEstateLabel",
+      "value": "庄园"
+    },
+    {
+      "name": "beanProcessLabel",
+      "value": "处理法"
+    },
+    {
+      "name": "beanVarietyLabel",
+      "value": "豆种"
+    },
+    {
+      "name": "beanAltitudeLabel",
+      "value": "海拔（m）"
+    },
+    {
+      "name": "beanRoastDateLabel",
+      "value": "烘焙日期"
+    },
+    {
+      "name": "beanFlavorLabel",
+      "value": "风味描述"
+    },
+    {
+      "name": "beanCategoryLabel",
+      "value": "分类"
+    },
+    {
+      "name": "beanCompositionLabel",
+      "value": "豆组成"
+    },
+    {
+      "name": "beanPricePerGramLabel",
+      "value": "克单价（元/克）"
+    },
+    {
+      "name": "beanSectionBasic",
+      "value": "基本信息"
+    },
+    {
+      "name": "beanSectionSpec",
+      "value": "规格与价格"
+    },
+    {
+      "name": "beanSectionOrigin",
+      "value": "产地信息"
+    },
+    {
+      "name": "beanSectionProcess",
+      "value": "处理与烘焙"
+    },
+    {
+      "name": "beanSectionTimeline",
+      "value": "养豆与赏味"
+    },
+    {
+      "name": "beanStageBarTitle",
+      "value": "烘焙信息"
+    },
+    {
+      "name": "roastUltraLight",
+      "value": "极浅烘"
+    },
+    {
+      "name": "roastLight",
+      "value": "浅烘"
+    },
+    {
+      "name": "roastMedium",
+      "value": "中烘"
+    },
+    {
+      "name": "roastDark",
+      "value": "深烘"
+    },
+    {
+      "name": "processWashed",
+      "value": "水洗"
+    },
+    {
+      "name": "processNatural",
+      "value": "日晒"
+    },
+    {
+      "name": "processHoney",
+      "value": "蜜处理"
+    },
+    {
+      "name": "processAnaerobic",
+      "value": "厌氧发酵"
+    },
+    {
+      "name": "processOther",
+      "value": "其他"
+    },
+    {
+      "name": "categoryPourOver",
+      "value": "手冲"
+    },
+    {
+      "name": "categoryEspresso",
+      "value": "意式"
+    },
+    {
+      "name": "compositionSoe",
+      "value": "SOE"
+    },
+    {
+      "name": "compositionBlend",
+      "value": "拼配"
+    },
+    {
+      "name": "beanStageRest",
+      "value": "养豆中"
+    },
+    {
+      "name": "beanStagePeak",
+      "value": "最佳赏味期"
+    },
+    {
+      "name": "beanStageDecline",
+      "value": "风味衰退期"
+    },
+    {
+      "name": "beanStageRestShort",
+      "value": "养豆"
+    },
+    {
+      "name": "beanStagePeakShort",
+      "value": "赏味期"
+    },
+    {
+      "name": "beanStageDeclineShort",
+      "value": "衰退"
+    },
+    {
+      "name": "beanRestRemain",
+      "value": "再养 %d 天"
+    },
+    {
+      "name": "beanPeakRemain",
+      "value": "剩 %d 天"
+    },
+    {
+      "name": "beanDeclineDays",
+      "value": "已过 %d 天"
+    },
+    {
+      "name": "beanDateDisplay",
+      "value": "%d年%d月%d日"
+    },
+    {
+      "name": "beanFilterAll",
+      "value": "全部"
+    },
+    {
+      "name": "beanFlavorRemove",
+      "value": "移除风味 %s"
+    },
+    {
+      "name": "beanNameHint",
+      "value": "例如：耶加雪菲"
+    },
+    {
+      "name": "beanGramsHint",
+      "value": "例如：250"
+    },
+    {
+      "name": "beanPriceHint",
+      "value": "例如：100"
+    },
+    {
+      "name": "beanVarietyHint",
+      "value": "例如：74110"
+    },
+    {
+      "name": "beanAltitudeHint",
+      "value": "例如：1900"
+    },
+    {
+      "name": "beanOriginHint",
+      "value": "例如：埃塞俄比亚"
+    },
+    {
+      "name": "beanEstateHint",
+      "value": "例如：果丁丁"
+    },
+    {
+      "name": "backTitle",
+      "value": "返回"
+    },
+    {
+      "name": "roastMediumDark",
+      "value": "中深烘"
+    },
+    {
+      "name": "beanRemainLabel",
+      "value": "剩余（g）"
+    },
+    {
+      "name": "beanRemainHint",
+      "value": "默认=克数"
+    },
+    {
+      "name": "healthTitle",
+      "value": "健康管理"
+    },
+    {
+      "name": "statsRecent7",
+      "value": "最近7天"
+    },
+    {
+      "name": "statsFullMonth",
+      "value": "全月"
+    },
+    {
+      "name": "statsRecordsTitle",
+      "value": "咖啡记录"
+    },
+    {
+      "name": "statsToday",
+      "value": "今天"
+    },
+    {
+      "name": "statsIntakeToday",
+      "value": "今日摄入"
+    },
+    {
+      "name": "statsIntakeDay",
+      "value": "当日摄入"
+    },
+    {
+      "name": "statsNoRecords",
+      "value": "暂无记录"
+    },
+    {
+      "name": "statsRecordCount",
+      "value": "%d 条记录"
+    },
+    {
+      "name": "statsLimit",
+      "value": "上限 %d mg"
+    },
+    {
+      "name": "statsCaffeine",
+      "value": "咖啡"
+    },
+    {
+      "name": "statsSugar",
+      "value": "糖量"
+    },
+    {
+      "name": "statsCalories",
+      "value": "热量"
+    },
+    {
+      "name": "statsMgUnit",
+      "value": "mg"
+    },
+    {
+      "name": "statsEmptyHint",
+      "value": "点右下角加号记录一杯咖啡"
+    },
+    {
+      "name": "statsDeleteTip",
+      "value": "是否删除这条咖啡记录？"
+    },
+    {
+      "name": "statsDeleted",
+      "value": "记录已删除"
+    },
+    {
+      "name": "statsLogNoBean",
+      "value": "不关联豆子"
+    },
+    {
+      "name": "weekSunday",
+      "value": "日"
+    },
+    {
+      "name": "weekMonday",
+      "value": "一"
+    },
+    {
+      "name": "weekTuesday",
+      "value": "二"
+    },
+    {
+      "name": "weekWednesday",
+      "value": "三"
+    },
+    {
+      "name": "weekThursday",
+      "value": "四"
+    },
+    {
+      "name": "weekFriday",
+      "value": "五"
+    },
+    {
+      "name": "weekSaturday",
+      "value": "六"
+    },
+    {
+      "name": "addAction",
+      "value": "添加"
+    },
+    {
+      "name": "addMenuTitle",
+      "value": "添加"
+    },
+    {
+      "name": "addMenuDevice",
+      "value": "添加设备"
+    },
+    {
+      "name": "addMenuBean",
+      "value": "添加咖啡豆"
+    },
+    {
+      "name": "addMenuBeanDesc",
+      "value": "记录一支豆子的信息"
+    },
+    {
+      "name": "addMenuLog",
+      "value": "记录一杯咖啡"
+    },
+    {
+      "name": "addMenuLogDesc",
+      "value": "记下咖啡因、糖与热量"
+    },
+    {
+      "name": "beanRemainShort",
+      "value": "剩余 %d g"
+    },
+    {
+      "name": "statsMonthNumber",
+      "value": "%d月"
+    },
+    {
+      "name": "statsYearLabel",
+      "value": "%d年"
+    },
+    {
+      "name": "statsRangeRecent",
+      "value": "%d月·最近7天"
+    },
+    {
+      "name": "statsRangeFull",
+      "value": "%d月·全月"
+    },
+    {
+      "name": "beanDetailInfo",
+      "value": "豆子详情"
+    },
+    {
+      "name": "beanDetailRoastInfo",
+      "value": "烘焙信息"
+    },
+    {
+      "name": "beanDetailRemain",
+      "value": "剩余 %d g"
+    },
+    {
+      "name": "beanDetailTotal",
+      "value": "共计 %s g"
+    },
+    {
+      "name": "beanDetailBrew",
+      "value": "记一杯"
+    },
+    {
+      "name": "beanDetailEdit",
+      "value": "编辑豆子"
+    },
+    {
+      "name": "beanDetailMissing",
+      "value": "豆子不存在或已删除"
+    },
+    {
+      "name": "dateMonthDay",
+      "value": "%d月%d日"
+    },
+    {
+      "name": "timeAm",
+      "value": "上午"
+    },
+    {
+      "name": "timePm",
+      "value": "下午"
+    },
+    {
+      "name": "coffeeLogTitle",
+      "value": "添加咖啡"
+    },
+    {
+      "name": "coffeeLogTimeSection",
+      "value": "时间与名称"
+    },
+    {
+      "name": "coffeeLogDrinkHint",
+      "value": "喝的什么（可填店名 + 品名）"
+    },
+    {
+      "name": "coffeeLogCategorySection",
+      "value": "品类与规格"
+    },
+    {
+      "name": "coffeeCategoryAmericano",
+      "value": "美式"
+    },
+    {
+      "name": "coffeeCategoryLatte",
+      "value": "拿铁"
+    },
+    {
+      "name": "coffeeCategoryCoconutLatte",
+      "value": "生椰拿铁"
+    },
+    {
+      "name": "coffeeCategoryFlatWhite",
+      "value": "澳白"
+    },
+    {
+      "name": "coffeeLogCapacity",
+      "value": "容量"
+    },
+    {
+      "name": "volumeMlUnit",
+      "value": "ml"
+    },
+    {
+      "name": "volumeOzUnit",
+      "value": "oz"
+    },
+    {
+      "name": "coffeeLogIced",
+      "value": "冰"
+    },
+    {
+      "name": "coffeeLogHot",
+      "value": "热"
+    },
+    {
+      "name": "coffeeLogCaffeine",
+      "value": "咖啡"
+    },
+    {
+      "name": "coffeeLogSugar",
+      "value": "糖量"
+    },
+    {
+      "name": "coffeeLogCalories",
+      "value": "热量"
+    },
+    {
+      "name": "coffeeLogCaffeineHint",
+      "value": "左右按钮 ±15 mg，下方滑块可微调"
+    },
+    {
+      "name": "coffeeLogSugarHint",
+      "value": "选择甜度档或拖动滑块"
+    },
+    {
+      "name": "coffeeLogReference",
+      "value": "参考 %d %s"
+    },
+    {
+      "name": "coffeeLogSugarNo",
+      "value": "无糖"
+    },
+    {
+      "name": "coffeeLogSugarSlight",
+      "value": "微甜·5g"
+    },
+    {
+      "name": "coffeeLogSugarLess",
+      "value": "少少甜·10g"
+    },
+    {
+      "name": "coffeeLogSugarLessMore",
+      "value": "少甜·15g"
+    },
+    {
+      "name": "coffeeLogSugarStandard",
+      "value": "标准甜·20g"
+    },
+    {
+      "name": "coffeeLogSugar35",
+      "value": "35g"
+    },
+    {
+      "name": "coffeeLogSugar50",
+      "value": "50g"
+    },
+    {
+      "name": "coffeeLogCaloriesUnset",
+      "value": "未填"
+    },
+    {
+      "name": "coffeeLogOptional",
+      "value": "可选信息"
+    },
+    {
+      "name": "coffeeLogCost",
+      "value": "花费（元，选填）"
+    },
+    {
+      "name": "coffeeLogRating",
+      "value": "喜欢程度"
+    },
+    {
+      "name": "coffeeLogNote",
+      "value": "备注"
+    },
+    {
+      "name": "coffeeLogNoteHint",
+      "value": "口味、店铺、心情…"
+    },
+    {
+      "name": "coffeeLogTemplate",
+      "value": "添加到快捷模板"
+    },
+    {
+      "name": "coffeeLogTemplateHint",
+      "value": "保存本页记录时同步保存，右上角可一键套用"
+    },
+    {
+      "name": "coffeeLogBeanLink",
+      "value": "关联豆子（可选）"
+    },
+    {
+      "name": "coffeeLogBeanNone",
+      "value": "不关联豆子"
+    },
+    {
+      "name": "coffeeLogBeanDeduct",
+      "value": "保存后扣减 %d g"
+    },
+    {
+      "name": "coffeeLogSave",
+      "value": "保存记录"
+    },
+    {
+      "name": "coffeeLogSaved",
+      "value": "记录已保存"
+    },
+    {
+      "name": "coffeeLogVolumeRequired",
+      "value": "请输入容量"
+    },
+    {
+      "name": "coffeeDefaultName",
+      "value": "咖啡"
+    },
+    {
+      "name": "weekPrefix",
+      "value": "周"
+    },
+    {
+      "name": "beanImageSection",
+      "value": "豆子图片"
+    },
+    {
+      "name": "beanImageUpload",
+      "value": "上传豆子图片"
+    },
+    {
+      "name": "beanImageHint",
+      "value": "从相册选择，仅保存在本机"
+    },
+    {
+      "name": "beanImageChange",
+      "value": "更换"
+    },
+    {
+      "name": "beanImageRemove",
+      "value": "移除"
+    },
+    {
+      "name": "recordDetailTitle",
+      "value": "记录详情"
+    },
+    {
+      "name": "recordDetailDelete",
+      "value": "删除记录"
+    },
+    {
+      "name": "recordDetailTemplate",
+      "value": "快捷模板"
+    },
+    {
+      "name": "recordDetailBean",
+      "value": "关联豆子"
+    },
+    {
+      "name": "recordDetailCost",
+      "value": "花费"
+    },
+    {
+      "name": "recordDetailRating",
+      "value": "喜欢程度"
+    },
+    {
+      "name": "recordDetailNote",
+      "value": "备注"
+    },
+    {
+      "name": "beanImageNotSelected",
+      "value": "未选择图片"
+    },
+    {
+      "name": "roasterLabel",
+      "value": "烘焙商"
+    },
+    {
+      "name": "roasterHint",
+      "value": "例如：Bigsur"
+    },
+    {
+      "name": "blendComponentsLabel",
+      "value": "拼配成分"
+    },
+    {
+      "name": "blendComponentsHint",
+      "value": "例如：哥伦比亚 60% / 巴西 40%"
+    },
+    {
+      "name": "beanStorageSection",
+      "value": "存放状态"
+    },
+    {
+      "name": "beanStorageOpened",
+      "value": "已开封"
+    },
+    {
+      "name": "beanStorageUnopened",
+      "value": "未开封"
+    },
+    {
+      "name": "beanStorageRefrigerated",
+      "value": "已冷藏"
+    },
+    {
+      "name": "beanStorageUnrefrigerated",
+      "value": "未冷藏"
+    },
+    {
+      "name": "beanStorageHint",
+      "value": "保存后会在详情时间轴追加一条状态记录"
+    },
+    {
+      "name": "beanStorageTimeline",
+      "value": "状态记录"
+    },
+    {
+      "name": "beanStorageEmpty",
+      "value": "暂无状态记录"
+    },
+    {
+      "name": "beanStorageOpenedLabel",
+      "value": "开封状态"
+    },
+    {
+      "name": "beanStorageRefrigeratedLabel",
+      "value": "冷藏状态"
+    },
+    {
+      "name": "beanImageCutoutFailed",
+      "value": "未识别到豆袋/豆罐，已使用原图"
+    },
+    {
+      "name": "beanImageCutting",
+      "value": "正在识别豆袋/豆罐…"
+    },
+    {
+      "name": "beanImageCutoutTag",
+      "value": "已抠图"
+    },
+    {
+      "name": "beanImageCuttingWait",
+      "value": "正在抠图，请稍候"
+    },
+    {
+      "name": "beanShelfCount",
+      "value": "货架上 %d 包"
+    },
+    {
+      "name": "beanReadyCount",
+      "value": "%d 包正适饮"
+    },
+    {
+      "name": "sortRecent",
+      "value": "按最近添加"
+    },
+    {
+      "name": "sortRoastDate",
+      "value": "按烘焙日期"
+    },
+    {
+      "name": "sortRemaining",
+      "value": "按剩余量"
+    },
+    {
+      "name": "sortTitle",
+      "value": "排序"
+    },
+    {
+      "name": "filterOpenedLabel",
+      "value": "开封状态"
+    },
+    {
+      "name": "filterCompositionLabel",
+      "value": "SOE / 拼配"
+    },
+    {
+      "name": "filterRoastLabel",
+      "value": "烘焙度"
+    },
+    {
+      "name": "beanStageRestingPeriod",
+      "value": "养豆期"
+    },
+    {
+      "name": "beanStageFlavorPeriod",
+      "value": "风味期"
+    },
+    {
+      "name": "beanStageDeclinePeriod",
+      "value": "衰退期"
+    },
+    {
+      "name": "beanStageFrozen",
+      "value": "冷冻中"
+    },
+    {
+      "name": "beanRestApprox",
+      "value": "养豆期剩约 %d 天"
+    },
+    {
+      "name": "beanPeakApprox",
+      "value": "风味期剩约 %d 天"
+    },
+    {
+      "name": "beanDeclineApprox",
+      "value": "已过最佳 %d 天"
+    },
+    {
+      "name": "beanMaturationPaused",
+      "value": "熟成近乎暂停"
+    },
+    {
+      "name": "beanViewStack",
+      "value": "堆叠视图"
+    },
+    {
+      "name": "beanViewShelf",
+      "value": "书架视图"
+    },
+    {
+      "name": "beanRoomTemp",
+      "value": "常温"
+    },
+    {
+      "name": "beanFrozen",
+      "value": "冷冻"
+    },
+    {
+      "name": "beanRemainInline",
+      "value": "剩 %s g"
+    },
+    {
+      "name": "beanClearFilters",
+      "value": "清除筛选"
+    },
+    {
+      "name": "beanStageAutoHint",
+      "value": "养豆期与赏味期按存放状态自动计算，无需手动设置"
+    },
+    {
+      "name": "beanDetailDelete",
+      "value": "删除豆子"
+    },
+    {
+      "name": "beanStackExpandHint",
+      "value": "上滑展开豆子列表"
+    },
+    {
+      "name": "coffeeCategoryPourOver",
+      "value": "手冲"
+    },
+    {
+      "name": "coffeeCategoryDirty",
+      "value": "Dirty"
+    },
+    {
+      "name": "coffeeCategoryColdBrew",
+      "value": "冷萃"
+    },
+    {
+      "name": "coffeeCategorySuperExtraction",
+      "value": "超萃"
+    },
+    {
+      "name": "beanStackCollapseHint",
+      "value": "收起豆子列表"
     }
   ]
 }
