@@ -1,10 +1,8 @@
 import { DeviceParams, defaultDeviceParams } from '../domain/device-params';
-import { MockConfig } from '../domain/mock-config';
-import { isWorkingState } from '../domain/device-state';
-import { DemoInjection, DemoScenario } from '../services/demo-injection';
+import { AppConfig } from '../domain/app-config';
 import { ControlVM } from './ControlVM';
 import { DeviceKeys } from './DeviceKeys';
-import { DeviceParamsVM, ParamKeys } from './DeviceParamsVM';
+import { DeviceParamsVM } from './DeviceParamsVM';
 import { StorageService } from '../services/storage';
 import { DeviceListVM } from './DeviceListVM';
 import { DeviceService } from '../services/device-service';
@@ -40,7 +38,7 @@ export enum ResetResult {
  *
  * - 草稿与已保存参数分离：失败保留草稿，成功才写回；
  * - 单位属于草稿的一部分，保存后统一生效（展示边界换算）；
- * - 保存/恢复的延迟来自 mock-config，页面只负责遮罩与文案。
+ * - 保存/恢复由页面负责遮罩与文案，本类只管下发与回读校验。
  */
 export class SettingVM {
   /** 进入页面：用已保存参数填充草稿（“重进页面值不丢”）。 */
@@ -58,19 +56,19 @@ export class SettingVM {
   }
 
   static draftPreSoak(): number {
-    return SettingVM.number(SettingKeys.PRE_SOAK, MockConfig.PRE_SOAK_DEFAULT);
+    return SettingVM.number(SettingKeys.PRE_SOAK, AppConfig.PRE_SOAK_DEFAULT);
   }
 
   static draftStandstill(): number {
-    return SettingVM.number(SettingKeys.STANDSTILL, MockConfig.STANDSTILL_DEFAULT);
+    return SettingVM.number(SettingKeys.STANDSTILL, AppConfig.STANDSTILL_DEFAULT);
   }
 
   static draftExtraction(): number {
-    return SettingVM.number(SettingKeys.EXTRACTION, MockConfig.EXTRACTION_TIME_DEFAULT);
+    return SettingVM.number(SettingKeys.EXTRACTION, AppConfig.EXTRACTION_TIME_DEFAULT);
   }
 
   static draftFlow(): number {
-    return SettingVM.number(SettingKeys.FLOW, MockConfig.FLOW_DEFAULT);
+    return SettingVM.number(SettingKeys.FLOW, AppConfig.FLOW_DEFAULT);
   }
 
   static setDraftTempF(fahrenheit: number): void {
@@ -99,8 +97,7 @@ export class SettingVM {
   }
 
   /**
-   * 保存：未连接/工作中直接拒绝；Mock 延迟后写入并回读校验。
-   * 演示注入“参数保存失败”时返回 FAILED，草稿保持不变。
+   * 保存：未连接/工作中直接拒绝；先写温度并回读，再写工作参数并回读。
    */
   static async save(): Promise<number> {
     if (!SettingVM.isConnected()) {
@@ -111,10 +108,6 @@ export class SettingVM {
     }
     AppStorage.setOrCreate(SettingKeys.SAVING, true);
     try {
-      await SettingVM.delay(MockConfig.PARAM_SAVE_MS);
-      if (DemoInjection.is(DemoScenario.SAVE_FAIL)) {
-        return SaveResult.FAILED;
-      }
       const draft: DeviceParams = new DeviceParams(
         SettingVM.draftTempF(),
         SettingVM.draftPreSoak(),
@@ -123,8 +116,8 @@ export class SettingVM {
         SettingVM.draftFlow(),
         DeviceParamsVM.unit()
       );
-      if (DeviceService.isReal()) {
-        // 真实设备：先写温度并回读校验，再写工作参数并回读（规格 4.4 第 3、4 步）。
+      {
+        // 先写温度并回读校验，再写工作参数并回读（规格 4.4 第 3、4 步）。
         const tempOk: boolean = await DeviceService.setTemperature(draft.presetTemperatureF);
         if (!tempOk) {
           return SaveResult.FAILED;
@@ -176,13 +169,10 @@ export class SettingVM {
     }
     AppStorage.setOrCreate(SettingKeys.SAVING, true);
     try {
-      await SettingVM.delay(MockConfig.RESET_DEFAULT_MS);
-      if (DeviceService.isReal()) {
-        // 真实设备：先下发 reset 序列，失败即提示失败（规格 4.5）。
-        const resetOk: boolean = await DeviceService.resetDevice();
-        if (!resetOk) {
-          return ResetResult.FAILED;
-        }
+      // 先下发 reset 序列，失败即提示失败（规格 4.5）。
+      const resetOk: boolean = await DeviceService.resetDevice();
+      if (!resetOk) {
+        return ResetResult.FAILED;
       }
       DeviceParamsVM.applyDefaults();
       await StorageService.saveParams(defaultDeviceParams());
@@ -203,7 +193,6 @@ export class SettingVM {
     await DeviceService.disconnect();
     await StorageService.clearAll();
     DeviceParamsVM.applyDefaults();
-    DemoInjection.clear();
     DeviceListVM.reset();
     ControlVM.enterStandby();
   }
@@ -216,13 +205,5 @@ export class SettingVM {
   private static number(key: string, fallback: number): number {
     const value: number | undefined = AppStorage.get<number>(key);
     return value === undefined ? fallback : value;
-  }
-
-  private static delay(milliseconds: number): Promise<void> {
-    return new Promise<void>((resolve: () => void) => {
-      setTimeout(() => {
-        resolve();
-      }, milliseconds);
-    });
   }
 }

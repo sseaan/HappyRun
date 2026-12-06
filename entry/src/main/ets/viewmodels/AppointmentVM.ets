@@ -1,4 +1,4 @@
-import { MockConfig } from '../domain/mock-config';
+import { AppConfig } from '../domain/app-config';
 import { WorkMode, isWorkingState } from '../domain/device-state';
 import { ControlVM } from './ControlVM';
 import { DeviceKeys } from './DeviceKeys';
@@ -13,7 +13,7 @@ export class AppointmentKeys {
  * 预约设置（控制页磁贴进入）。
  *
  * 简化规则（C）：只保存时/分，设备已连接且空闲时，每到预约时刻触发一次所选模式，
- * 触发后自动关闭预约；不跨天补触发。仅存在内存（Mock）。
+ * 触发后自动关闭预约；不跨天补触发。仅存在内存。
  */
 export class AppointmentVM {
   private static timerId: number = -1;
@@ -68,7 +68,7 @@ export class AppointmentVM {
     }
     AppointmentVM.timerId = setInterval(() => {
       AppointmentVM.check();
-    }, MockConfig.APPOINTMENT_CHECK_MS);
+    }, AppConfig.APPOINTMENT_CHECK_MS);
   }
 
   private static pad(value: number): string {

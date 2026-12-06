@@ -1,8 +1,8 @@
-import { MockConfig } from '../domain/mock-config';
 import { DeviceListPhase, PendingAction } from '../domain/device-state';
-import { MockDeviceInfo, MockDeviceService } from '../services/mock-device';
+import { DeviceInfo } from '../domain/device-info';
 import { DeviceService } from '../services/device-service';
 import { StorageService } from '../services/storage';
+import { BleLog } from '../services/ble/ble-log';
 import { DeviceKeys } from './DeviceKeys';
 import { ControlVM } from './ControlVM';
 
@@ -25,25 +25,25 @@ export class DeviceListVM {
       AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
     }
     if (AppStorage.get<string>(DeviceKeys.DEVICE_NAME) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, MockConfig.DEVICE_NAME);
+      AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, '');
     }
     if (AppStorage.get<boolean>(DeviceKeys.CONNECTED) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
     }
     if (AppStorage.get<number>(DeviceKeys.BATTERY) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.BATTERY, MockConfig.BATTERY_INITIAL);
+      AppStorage.setOrCreate(DeviceKeys.BATTERY, 0);
     }
     if (AppStorage.get<boolean>(DeviceKeys.CHARGING) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.CHARGING, MockConfig.BATTERY_CHARGING);
+      AppStorage.setOrCreate(DeviceKeys.CHARGING, false);
     }
     if (AppStorage.get<number>(DeviceKeys.PENDING) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.NONE);
     }
-    if (AppStorage.get<boolean>(DeviceKeys.IN_CONTROL) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.IN_CONTROL, false);
-    }
     if (AppStorage.get<string>(DeviceKeys.DEVICES) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.DEVICES, '');
+    }
+    if (AppStorage.get<number>(DeviceKeys.REVISION) === undefined) {
+      AppStorage.setOrCreate(DeviceKeys.REVISION, 0);
     }
     if (AppStorage.get<string>(DeviceKeys.CONNECTED_ID) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
@@ -78,34 +78,17 @@ export class DeviceListVM {
 
   static battery(): number {
     const value: number | undefined = AppStorage.get<number>(DeviceKeys.BATTERY);
-    return value === undefined ? MockConfig.BATTERY_INITIAL : value;
+    return value === undefined ? 0 : value;
   }
 
   static charging(): boolean {
     const value: boolean | undefined = AppStorage.get<boolean>(DeviceKeys.CHARGING);
-    return value === undefined ? MockConfig.BATTERY_CHARGING : value;
-  }
-
-  static isInControl(): boolean {
-    const value: boolean | undefined = AppStorage.get<boolean>(DeviceKeys.IN_CONTROL);
     return value === undefined ? false : value;
-  }
-
-  static enterControl(): void {
-    AppStorage.setOrCreate(DeviceKeys.IN_CONTROL, true);
-  }
-
-  static leaveControl(): void {
-    AppStorage.setOrCreate(DeviceKeys.IN_CONTROL, false);
-    AppStorage.setOrCreate(DeviceKeys.DEVICES, '');
-    AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
-    AppStorage.setOrCreate(DeviceKeys.TARGET_ID, '');
-    AppStorage.setOrCreate(DeviceKeys.TARGET_NAME, '');
   }
 
   static deviceName(): string {
     const value: string | undefined = AppStorage.get<string>(DeviceKeys.DEVICE_NAME);
-    return value === undefined ? MockConfig.DEVICE_NAME : value;
+    return value === undefined ? '' : value;
   }
 
   /**
@@ -119,15 +102,13 @@ export class DeviceListVM {
     }
     AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.SCANNING);
     try {
-      const devices: MockDeviceInfo[] = DeviceService.isReal()
-        ? await DeviceService.scan()
-        : await MockDeviceService.scan();
+      const devices: DeviceInfo[] = await DeviceService.scan();
       if (devices.length === 0) {
         AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
         AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.FOUND);
         return false;
       }
-      const device: MockDeviceInfo = devices[0];
+      const device: DeviceInfo = devices[0];
       AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
       if (device.battery >= 0) {
         AppStorage.setOrCreate(DeviceKeys.BATTERY, device.battery);
@@ -149,38 +130,44 @@ export class DeviceListVM {
     return value === undefined ? '' : value;
   }
 
-  /** 已添加设备列表（支持多设备，当前 Mock 扫描只会返回一台）。 */
-  static devices(): MockDeviceInfo[] {
+  /** 已添加设备列表（支持多设备）。 */
+  static devices(): DeviceInfo[] {
     const encoded: string = DeviceListVM.rawDevices();
     if (encoded.length === 0) {
       return [];
     }
-    const list: MockDeviceInfo[] = [];
+    const list: DeviceInfo[] = [];
     const segments: string[] = encoded.split(';');
     for (let index = 0; index < segments.length; index++) {
       const parts: string[] = segments[index].split('|');
       if (parts.length >= 4) {
-        list.push(new MockDeviceInfo(parts[0], parts[1], Number(parts[2]), parts[3] === '1'));
+        list.push(new DeviceInfo(parts[0], parts[1], Number(parts[2]), parts[3] === '1'));
       }
     }
     return list;
   }
 
-  private static encodeDevices(list: MockDeviceInfo[]): string {
+  private static encodeDevices(list: DeviceInfo[]): string {
     const segments: string[] = [];
     for (let index = 0; index < list.length; index++) {
-      const device: MockDeviceInfo = list[index];
+      const device: DeviceInfo = list[index];
       segments.push(`${device.id}|${device.name}|${device.battery}|${device.charging ? '1' : '0'}`);
     }
     return segments.join(';');
   }
 
-  private static saveDevices(list: MockDeviceInfo[]): void {
+  private static saveDevices(list: DeviceInfo[]): void {
     const encoded: string = DeviceListVM.encodeDevices(list);
     AppStorage.setOrCreate(DeviceKeys.DEVICES, encoded);
     AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, list.length > 0);
+    DeviceListVM.bumpRevision();
     StorageService.saveDevices(encoded).catch(() => {
     });
+  }
+
+  private static bumpRevision(): void {
+    const revision: number | undefined = AppStorage.get<number>(DeviceKeys.REVISION);
+    AppStorage.setOrCreate(DeviceKeys.REVISION, (revision === undefined ? 0 : revision) + 1);
   }
 
   /** 以编码串形式恢复设备列表（启动时）。 */
@@ -188,7 +175,7 @@ export class DeviceListVM {
     AppStorage.setOrCreate(DeviceKeys.DEVICES, encoded);
     AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, encoded.length > 0);
     if (encoded.length > 0) {
-      const list: MockDeviceInfo[] = DeviceListVM.devices();
+      const list: DeviceInfo[] = DeviceListVM.devices();
       if (list.length > 0) {
         AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, list[0].name);
         AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.FOUND);
@@ -197,7 +184,7 @@ export class DeviceListVM {
   }
 
   /** 连接目标（列表卡片点连接时设置；重连沿用上次设备）。 */
-  static setTarget(device: MockDeviceInfo): void {
+  static setTarget(device: DeviceInfo): void {
     AppStorage.setOrCreate(DeviceKeys.TARGET_ID, device.id);
     AppStorage.setOrCreate(DeviceKeys.TARGET_NAME, device.name);
     AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
@@ -205,7 +192,7 @@ export class DeviceListVM {
 
   static prepareReconnect(): void {
     const connectedId: string | undefined = AppStorage.get<string>(DeviceKeys.CONNECTED_ID);
-    const list: MockDeviceInfo[] = DeviceListVM.devices();
+    const list: DeviceInfo[] = DeviceListVM.devices();
     if (connectedId !== undefined && connectedId.length > 0) {
       for (let index = 0; index < list.length; index++) {
         if (list[index].id === connectedId) {
@@ -219,14 +206,37 @@ export class DeviceListVM {
     }
   }
 
+  /** 设备地址轮换后，把列表里那条设备的 ID 换成新 ID（名字不变）。 */
+  static replaceDeviceId(oldId: string, newId: string): void {
+    if (oldId === newId) {
+      return;
+    }
+    const list: DeviceInfo[] = DeviceListVM.devices();
+    let changed: boolean = false;
+    for (let index = 0; index < list.length; index++) {
+      if (list[index].id === oldId) {
+        list[index] = new DeviceInfo(newId, list[index].name, list[index].battery, list[index].charging);
+        changed = true;
+      }
+    }
+    if (!changed) {
+      return;
+    }
+    DeviceListVM.saveDevices(list);
+    StorageService.saveLastDevice(newId, DeviceListVM.targetName()).catch(() => {
+    });
+    AppStorage.setOrCreate(DeviceKeys.TARGET_ID, newId);
+    BleLog.info('device address refreshed: ' + oldId + ' -> ' + newId);
+  }
+
   static targetId(): string {
     const value: string | undefined = AppStorage.get<string>(DeviceKeys.TARGET_ID);
-    return value === undefined || value.length === 0 ? MockConfig.DEVICE_ID : value;
+    return value === undefined ? '' : value;
   }
 
   static targetName(): string {
     const value: string | undefined = AppStorage.get<string>(DeviceKeys.TARGET_NAME);
-    return value === undefined || value.length === 0 ? MockConfig.DEVICE_NAME : value;
+    return value === undefined ? '' : value;
   }
 
   static connectedId(): string {
@@ -240,19 +250,17 @@ export class DeviceListVM {
   }
 
   /** 搜索页的一次性扫描：只返回结果，不改列表状态。 */
-  static async searchDevices(): Promise<MockDeviceInfo[]> {
+  static async searchDevices(): Promise<DeviceInfo[]> {
     try {
-      return DeviceService.isReal()
-        ? await DeviceService.scan()
-        : await MockDeviceService.scan();
+      return await DeviceService.scan();
     } catch (error) {
       return [];
     }
   }
 
   /** 把搜索结果加入“我的设备”（按 id 去重），并持久化。 */
-  static addDevice(device: MockDeviceInfo): void {
-    const list: MockDeviceInfo[] = DeviceListVM.devices();
+  static addDevice(device: DeviceInfo): void {
+    const list: DeviceInfo[] = DeviceListVM.devices();
     let exists: boolean = false;
     for (let index = 0; index < list.length; index++) {
       if (list[index].id === device.id) {
@@ -273,8 +281,8 @@ export class DeviceListVM {
    * 删的是连接中的设备时先断开，避免留下“已连接但没有卡片”的状态。
    */
   static async removeDevice(deviceId: string): Promise<boolean> {
-    const list: MockDeviceInfo[] = DeviceListVM.devices();
-    const next: MockDeviceInfo[] = [];
+    const list: DeviceInfo[] = DeviceListVM.devices();
+    const next: DeviceInfo[] = [];
     let removed: boolean = false;
     for (let index = 0; index < list.length; index++) {
       if (list[index].id === deviceId) {
@@ -292,7 +300,7 @@ export class DeviceListVM {
     DeviceListVM.saveDevices(next);
     if (next.length === 0) {
       AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.IDLE);
-      AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, MockConfig.DEVICE_NAME);
+      AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, '');
     }
     return true;
   }
@@ -304,13 +312,11 @@ export class DeviceListVM {
     }
     AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.DISCONNECTING);
     try {
-      const ok: boolean = DeviceService.isReal()
-        ? await DeviceService.disconnect()
-        : await MockDeviceService.disconnect();
+      const ok: boolean = await DeviceService.disconnect();
       if (ok) {
         AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
         AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
-        // 断开后回到待机：停表、清阶段，避免后台继续倒计时（规格 6.6）。
+        // 断开后回到待机状态（规格 6.6）。
         ControlVM.enterStandby();
       }
       return ok;
@@ -327,10 +333,9 @@ export class DeviceListVM {
     AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
     AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
     AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.NONE);
-    AppStorage.setOrCreate(DeviceKeys.BATTERY, MockConfig.BATTERY_INITIAL);
-    AppStorage.setOrCreate(DeviceKeys.CHARGING, MockConfig.BATTERY_CHARGING);
-    AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, MockConfig.DEVICE_NAME);
-    AppStorage.setOrCreate(DeviceKeys.IN_CONTROL, false);
+    AppStorage.setOrCreate(DeviceKeys.BATTERY, 0);
+    AppStorage.setOrCreate(DeviceKeys.CHARGING, false);
+    AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, '');
     AppStorage.setOrCreate(DeviceKeys.DEVICES, '');
     AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
     AppStorage.setOrCreate(DeviceKeys.TARGET_ID, '');

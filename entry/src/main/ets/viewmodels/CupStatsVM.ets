@@ -1,7 +1,7 @@
 import { WorkMode } from '../domain/device-state';
 import { StorageService } from '../services/storage';
 
-/** 一天一杯的计数记录（本地 Mock，编码为 `YYYY-MM-DD=n;...`）。 */
+/** 一天一杯的计数记录（本地持久化，编码为 `YYYY-MM-DD=n;...`）。 */
 export class CupDay {
   readonly key: string;
   readonly label: string;
@@ -34,7 +34,7 @@ export class CupStatsKeys {
  * 规则（C 级决策）：
  * - 每完成一次「加热萃取」或「仅萃取」计 1 杯，「仅加热」不计；
  * - 手动停止、断连不计；
- * - 数据本地持久化，仅用于演示。
+ * - 数据本地持久化。
  */
 export class CupStatsVM {
   static init(): void {

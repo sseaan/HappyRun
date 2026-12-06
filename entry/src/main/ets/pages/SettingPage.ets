@@ -2,7 +2,7 @@ import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit'
 import { AppNav } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar, titleBarAction } from '../common/HdsTitleBar';
-import { MockConfig } from '../domain/mock-config';
+import { AppConfig } from '../domain/app-config';
 import { PendingAction, isWorkingState } from '../domain/device-state';
 import {
   TemperatureUnit,
@@ -26,7 +26,7 @@ const FIELD_EXTRACTION: number = 3;
  * 个性设置（萃取参数）。
  *
  * 只放萃取相关参数：预设加热温度、流速、预浸泡 / 停顿 / 萃取时间，以及海拔参考表；
- * 设备名称、本地数据、演示测试移到“更多设置”（控制页右上角）。
+ * 设备信息与本地数据移到“更多设置”（控制页磁贴）。
  */
 @Component
 export struct SettingPage {
@@ -84,13 +84,13 @@ export struct SettingPage {
 
   private timeRange(field: number): string[] {
     if (field === FIELD_PRE_SOAK) {
-      return this.numberRange(MockConfig.PRE_SOAK_MIN, MockConfig.PRE_SOAK_MAX, MockConfig.PRE_SOAK_STEP);
+      return this.numberRange(AppConfig.PRE_SOAK_MIN, AppConfig.PRE_SOAK_MAX, AppConfig.PRE_SOAK_STEP);
     }
     if (field === FIELD_STANDSTILL) {
-      return this.numberRange(MockConfig.STANDSTILL_MIN, MockConfig.STANDSTILL_MAX, MockConfig.STANDSTILL_STEP);
+      return this.numberRange(AppConfig.STANDSTILL_MIN, AppConfig.STANDSTILL_MAX, AppConfig.STANDSTILL_STEP);
     }
-    return this.numberRange(MockConfig.EXTRACTION_TIME_MIN, MockConfig.EXTRACTION_TIME_MAX,
-      MockConfig.EXTRACTION_TIME_STEP);
+    return this.numberRange(AppConfig.EXTRACTION_TIME_MIN, AppConfig.EXTRACTION_TIME_MAX,
+      AppConfig.EXTRACTION_TIME_STEP);
   }
 
   private timeValue(field: number): number {
@@ -105,19 +105,19 @@ export struct SettingPage {
 
   private timeMin(field: number): number {
     if (field === FIELD_PRE_SOAK) {
-      return MockConfig.PRE_SOAK_MIN;
+      return AppConfig.PRE_SOAK_MIN;
     }
     if (field === FIELD_STANDSTILL) {
-      return MockConfig.STANDSTILL_MIN;
+      return AppConfig.STANDSTILL_MIN;
     }
-    return MockConfig.EXTRACTION_TIME_MIN;
+    return AppConfig.EXTRACTION_TIME_MIN;
   }
 
   private timeStep(field: number): number {
     if (field === FIELD_EXTRACTION) {
-      return MockConfig.EXTRACTION_TIME_STEP;
+      return AppConfig.EXTRACTION_TIME_STEP;
     }
-    return FIELD_PRE_SOAK === field ? MockConfig.PRE_SOAK_STEP : MockConfig.STANDSTILL_STEP;
+    return FIELD_PRE_SOAK === field ? AppConfig.PRE_SOAK_STEP : AppConfig.STANDSTILL_STEP;
   }
 
   private timeIndex(field: number): number {
@@ -337,9 +337,9 @@ export struct SettingPage {
 
               Slider({
                 value: this.draftFlow,
-                min: MockConfig.FLOW_MIN,
-                max: MockConfig.FLOW_MAX,
-                step: MockConfig.FLOW_STEP,
+                min: AppConfig.FLOW_MIN,
+                max: AppConfig.FLOW_MAX,
+                step: AppConfig.FLOW_STEP,
                 style: SliderStyle.OutSet
               })
                 .width('100%')
@@ -448,6 +448,7 @@ export struct SettingPage {
     }
     .titleBar(this.titleBarOptions())
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
     .backgroundColor(AppTheme.BG)
   }
 }

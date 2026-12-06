@@ -1,6 +1,6 @@
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { ConnectFailure, ConnectStage } from '../domain/device-state';
-import { AppNav } from '../common/AppRoutes';
+import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme, alphaColor } from '../common/AppTheme';
 import { connectFailureText } from '../common/ConnectFailureText';
 import { ConnectVM } from '../viewmodels/ConnectVM';
@@ -8,7 +8,7 @@ import { ConnectVM } from '../viewmodels/ConnectVM';
 /**
  * 连接 / 初始化过渡页（M2，规格 4.2）。
  *
- * - 两段式进度：连接中 → 初始化中，各 800 ms（mock-config）；
+ * - 两段式进度：连接中 → 初始化中（真实耗时由蓝牙与协议握手决定）；
  * - 连接中不提供操作，系统返回也被吞掉，避免误触打断；
  * - 失败态：原因文案 + “重试” + “返回设备列表 / 返回控制页”；
  * - 成功后清栈进入控制首页（列表不再回退）。
@@ -29,8 +29,13 @@ export struct ConnectPage {
   private async run(): Promise<void> {
     const ok: boolean = await ConnectVM.start();
     if (ok) {
-      // 连接成功后清栈：导航根随连接态切换为控制页，设备列表不再回退（规格 4.1 / 6.2）。
-      AppNav.toRoot();
+      if (this.fromControl) {
+        // 重连：退掉过渡页，回到已在栈里的控制页。
+        AppNav.back();
+      } else {
+        // 首连成功：清栈并进入控制页，返回键直接回到设备列表（规格 4.1 / 6.2）。
+        AppNav.resetTo(AppRoutes.CONTROL);
+      }
     }
   }
 
@@ -201,6 +206,7 @@ export struct ConnectPage {
       .backgroundColor(AppTheme.BG)
     }
     .hideTitleBar(true)
+    .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
     .backgroundColor(AppTheme.BG)
     .onBackPressed(() => {
       // 连接中不响应返回：避免中途离开导致状态与页面不一致。

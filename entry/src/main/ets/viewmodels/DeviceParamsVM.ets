@@ -1,5 +1,5 @@
 import { DeviceParams, ParamLimits, TemperatureUnit, defaultDeviceParams } from '../domain/device-params';
-import { MockConfig } from '../domain/mock-config';
+import { AppConfig } from '../domain/app-config';
 
 export class ParamKeys {
   static readonly PRESET_TEMP_F: string = 'paramsPresetTempF';
@@ -42,19 +42,19 @@ export class DeviceParamsVM {
   }
 
   static preSoak(): number {
-    return DeviceParamsVM.number(ParamKeys.PRE_SOAK, MockConfig.PRE_SOAK_DEFAULT);
+    return DeviceParamsVM.number(ParamKeys.PRE_SOAK, AppConfig.PRE_SOAK_DEFAULT);
   }
 
   static standstill(): number {
-    return DeviceParamsVM.number(ParamKeys.STANDSTILL, MockConfig.STANDSTILL_DEFAULT);
+    return DeviceParamsVM.number(ParamKeys.STANDSTILL, AppConfig.STANDSTILL_DEFAULT);
   }
 
   static extraction(): number {
-    return DeviceParamsVM.number(ParamKeys.EXTRACTION, MockConfig.EXTRACTION_TIME_DEFAULT);
+    return DeviceParamsVM.number(ParamKeys.EXTRACTION, AppConfig.EXTRACTION_TIME_DEFAULT);
   }
 
   static flow(): number {
-    return DeviceParamsVM.number(ParamKeys.FLOW, MockConfig.FLOW_DEFAULT);
+    return DeviceParamsVM.number(ParamKeys.FLOW, AppConfig.FLOW_DEFAULT);
   }
 
   static setUnit(unit: number): void {

@@ -9,7 +9,7 @@ import { ModeButtons } from '../components/ModeButtons';
  * 预约设置（控制页磁贴进入）。
  *
  * 简化规则（C）：保存时/分；设备已连接且空闲时，到点自动按所选模式开始一次，
- * 触发后自动关闭预约。修改即时生效（Mock，不落盘）。
+ * 触发后自动关闭预约。修改即时生效（仅内存）。
  */
 @Component
 export struct AppointmentPage {
@@ -122,6 +122,7 @@ export struct AppointmentPage {
     }
     .titleBar(immersiveTitleBar($r('app.string.appointmentTitle')))
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
     .backgroundColor(AppTheme.BG)
   }
 }

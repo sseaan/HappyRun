@@ -1,12 +1,13 @@
+import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit';
 import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
-import { MockConfig } from '../domain/mock-config';
+import { immersiveTitleBar } from '../common/HdsTitleBar';
+import { AppConfig } from '../domain/app-config';
 import { PendingAction, RunPhase, WorkMode, isWorkingState } from '../domain/device-state';
 import { TemperatureUnit, displayTemperature } from '../domain/device-params';
 import { deviceStateText, isCompleteState } from '../common/DeviceStateText';
 import { workErrorText } from '../common/WorkErrorText';
 import { modeText } from '../common/ModeText';
-import { formatMmSs } from '../common/TimeFormat';
 import { ControlVM } from '../viewmodels/ControlVM';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { TemperatureGauge } from '../components/TemperatureGauge';
@@ -14,7 +15,6 @@ import { BatteryRing } from '../components/BatteryRing';
 import { ModeButtons } from '../components/ModeButtons';
 import { ControlTile } from '../components/ControlTile';
 import { FloatingActionBar, ActionBarKind } from '../components/FloatingActionBar';
-import { DeviceLinkMode } from '../services/device-service';
 
 /**
  * 控制首页（按截图逻辑、用原生布局重排）。
@@ -22,7 +22,8 @@ import { DeviceLinkMode } from '../services/device-service';
  * - 温度只读：环 + 当前温度 + 状态胶囊；预设温度与剩余时间放在卡片下方一行；
  * - 单位切换是卡片右下角的小胶囊，不压圆环；
  * - 紧急停止用统一悬浮操作栏（工作中为危险态），未连接时给“重新连接”；
- * - 磁贴入口：个性设置、健康管理（杯数统计）。
+ * - 磁贴入口：个性设置、预约、健康管理、更多设置。
+ * - 返回键由 HDS 标题栏提供（设备名左侧），页面内不再自画返回行。
  */
 @Component
 export struct ControlPage {
@@ -35,11 +36,9 @@ export struct ControlPage {
   @StorageProp('paramsUnit') unit: number = TemperatureUnit.CELSIUS;
   @StorageProp('controlSelectedMode') selectedMode: number = WorkMode.HOT_EXTRACTION;
   @StorageProp('controlDeviceState') deviceState: number = 0;
-  @StorageProp('controlCountdown') countdown: number = 0;
   @StorageProp('controlCurrentTempF') currentF: number = 0;
   @StorageProp('controlPhase') phase: number = RunPhase.NONE;
   @StorageProp('controlErrorCode') errorCode: number = 0;
-  @StorageProp('deviceLinkMode') linkMode: number = DeviceLinkMode.MOCK;
   @StorageProp('appointmentEnabled') appointmentEnabled: boolean = false;
   @StorageProp('appointmentTime') appointmentTime: string = '08:00';
   @StorageProp('appointmentMode') appointmentMode: number = WorkMode.HOT_EXTRACTION;
@@ -128,7 +127,7 @@ export struct ControlPage {
   }
 
   private afterStartConfirmed(mode: number): void {
-    const lowBattery: boolean = Math.round(this.battery) < MockConfig.LOW_BATTERY_PERCENT &&
+    const lowBattery: boolean = Math.round(this.battery) < AppConfig.LOW_BATTERY_PERCENT &&
       (mode === WorkMode.HOT_WATER || mode === WorkMode.HOT_EXTRACTION);
     if (!lowBattery) {
       ControlVM.startRun(mode);
@@ -196,7 +195,8 @@ export struct ControlPage {
   private async runDisconnect(): Promise<void> {
     const ok: boolean = await DeviceListVM.disconnect();
     if (ok) {
-      DeviceListVM.leaveControl();
+      // 显式断开后返回设备列表（原生返回同一路径）。
+      AppNav.back();
     } else {
       this.toast($r('app.string.deviceDisconnectFailure'));
     }
@@ -232,23 +232,6 @@ export struct ControlPage {
       })
   }
 
-  /** 演示模式标识：模拟数据必须一眼可辨（验收要点 9）。 */
-  @Builder
-  simulationChip() {
-    Text($r('app.string.simulationDataTag'))
-      .fontSize(AppTheme.FONT_TINY)
-      .fontColor(AppTheme.ACCENT)
-      .padding({
-        left: AppTheme.SPACE_XS,
-        right: AppTheme.SPACE_XS,
-        top: 2,
-        bottom: 2
-      })
-      .borderRadius(AppTheme.SPACE_XS)
-      .backgroundColor(AppTheme.ACCENT_SOFT)
-      .accessibilityText($r('app.string.simulationDataTag'))
-  }
-
   @Builder
   unitPill() {
     Row({ space: 1 }) {
@@ -279,14 +262,12 @@ export struct ControlPage {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column({ space: AppTheme.SPACE_MD }) {
-        // 状态行（直接放在页面背景上）
+    HdsNavDestination() {
+      Stack({ alignContent: Alignment.Bottom }) {
+        Column({ space: AppTheme.SPACE_MD }) {
+          // 状态行（直接放在页面背景上）
         Row({ space: AppTheme.SPACE_SM }) {
           this.connectionPill()
-          if (this.linkMode !== DeviceLinkMode.BLE) {
-            this.simulationChip()
-          }
           Blank()
           BatteryRing({
             battery: Math.round(this.battery),
@@ -351,19 +332,6 @@ export struct ControlPage {
           .alignItems(HorizontalAlign.Start)
 
           Blank()
-
-          if (this.countdown > 0) {
-            Column({ space: 0 }) {
-              Text($r('app.string.countdownRemaining'))
-                .fontSize(AppTheme.FONT_CAPTION)
-                .fontColor(AppTheme.TEXT_TERTIARY)
-              Text(formatMmSs(this.countdown))
-                .fontSize(AppTheme.FONT_DISPLAY)
-                .fontWeight(AppTheme.WEIGHT_MEDIUM)
-                .fontColor(this.isWorking() ? AppTheme.ACCENT : AppTheme.TEXT_TERTIARY)
-            }
-            .alignItems(HorizontalAlign.End)
-          }
 
           this.unitPill()
         }
@@ -488,9 +456,16 @@ export struct ControlPage {
           }
         })
       }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(AppTheme.BG)
     }
-    .width('100%')
-    .height('100%')
+    .titleBar(immersiveTitleBar(this.deviceName.length > 0 ? this.deviceName : $r('app.string.controlTitle')))
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
+    // 系统原生返回键（HDS 标题栏左侧，与设备名同排）；页面内不再自画返回行。
+    .hideBackButton(false)
     .backgroundColor(AppTheme.BG)
   }
 }

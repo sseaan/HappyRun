@@ -8,7 +8,7 @@ const RANGE_MONTH: number = 1;
 const RANGE_YEAR: number = 2;
 
 /**
- * 健康管理 ＝ 杯数统计。
+ * 健康管理（控制页磁贴进入）：杯数统计。
  *
  * 周 / 月 / 年 三种范围，带周期切换（周、月、年的上一期/下一期，未来不可选）。
  * 计数规则：每完成一次「加热萃取」或「萃取」计 1 杯，「加热」不计。
@@ -278,6 +278,7 @@ export struct CupStatsPage {
     }
     .titleBar(immersiveTitleBar($r('app.string.healthTitle')))
     .titleMode(HdsNavDestinationTitleMode.MINI)
+    .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
     .backgroundColor(AppTheme.BG)
   }
 }

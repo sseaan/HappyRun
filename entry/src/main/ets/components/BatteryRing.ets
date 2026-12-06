@@ -1,5 +1,5 @@
 import { AppTheme } from '../common/AppTheme';
-import { MockConfig } from '../domain/mock-config';
+import { AppConfig } from '../domain/app-config';
 
 /**
  * 电量圆环（截图逻辑：右上角圆环 + 闪电/百分比）。
@@ -12,7 +12,7 @@ export struct BatteryRing {
   @Prop connected: boolean = true;
 
   private color(): ResourceColor {
-    if (this.battery < MockConfig.LOW_BATTERY_PERCENT) {
+    if (this.battery < AppConfig.LOW_BATTERY_PERCENT) {
       return AppTheme.WARNING;
     }
     return AppTheme.SUCCESS;

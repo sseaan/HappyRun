@@ -1,11 +1,11 @@
 import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
-import { DemoInjection, DemoScenario } from '../services/demo-injection';
 import { PendingAction } from '../domain/device-state';
-import { MockDeviceInfo } from '../services/mock-device';
+import { DeviceInfo } from '../domain/device-info';
 import { DeviceService } from '../services/device-service';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { DeviceCard } from '../components/DeviceCard';
+import { AddSheetVM } from '../viewmodels/AddSheetVM';
 
 /**
  * 设备列表（首页）。
@@ -16,13 +16,15 @@ import { DeviceCard } from '../components/DeviceCard';
 @Component
 export struct DeviceListPage {
   @StorageProp('deviceListDevices') @Watch('refreshDevices') devicesData: string = '';
+  @StorageProp('deviceListRevision') @Watch('onDeviceRevision') deviceRevision: number = 0;
   @StorageProp('deviceListConnected') connected: boolean = false;
-  @StorageProp('deviceListConnectedId') connectedId: string = '';
+  @StorageProp('deviceConnectedId') connectedId: string = '';
   @StorageProp('deviceListBattery') battery: number = 0;
   @StorageProp('deviceListCharging') charging: boolean = false;
   @StorageProp('deviceListPending') pending: number = PendingAction.NONE;
   @StorageProp('safeAreaTopPx') safeAreaTopPx: number = 0;
-  @State private devices: MockDeviceInfo[] = [];
+  @State private devices: DeviceInfo[] = [];
+  @State private pageEpoch: boolean = false;
 
   aboutToAppear(): void {
     this.refreshDevices();
@@ -32,6 +34,12 @@ export struct DeviceListPage {
     this.devices = DeviceListVM.devices();
   }
 
+  /** 添加设备在全局 sheet 中完成，保存后通过 revision 强制重建列表。 */
+  onDeviceRevision(): void {
+    this.refreshDevices();
+    this.pageEpoch = !this.pageEpoch;
+  }
+
   private topInset(): number {
     if (this.safeAreaTopPx <= 0) {
       return AppTheme.SPACE_LG;
@@ -39,7 +47,7 @@ export struct DeviceListPage {
     return this.getUIContext().px2vp(this.safeAreaTopPx) + AppTheme.SPACE_LG;
   }
 
-  private batteryOf(device: MockDeviceInfo): number {
+  private batteryOf(device: DeviceInfo): number {
     if (this.connected && this.connectedId === device.id) {
       return Math.round(this.battery);
     }
@@ -47,14 +55,14 @@ export struct DeviceListPage {
     return device.battery < 0 ? -1 : Math.round(device.battery);
   }
 
-  private chargingOf(device: MockDeviceInfo): boolean {
+  private chargingOf(device: DeviceInfo): boolean {
     if (this.connected && this.connectedId === device.id) {
       return this.charging;
     }
     return device.charging;
   }
 
-  private isConnected(device: MockDeviceInfo): boolean {
+  private isConnected(device: DeviceInfo): boolean {
     return this.connected && this.connectedId === device.id;
   }
 
@@ -66,13 +74,9 @@ export struct DeviceListPage {
     }
   }
 
-  private onConnect(device: MockDeviceInfo): void {
-    if (DemoInjection.is(DemoScenario.BLUETOOTH_OFF)) {
-      this.toast($r('app.string.openBtTip'));
-      return;
-    }
-    if (DeviceService.isReal() && !DeviceService.isBleSupported()) {
-      // 真实模式：系统蓝牙不可用时直接拦截（不做无意义的跳转）。
+  private onConnect(device: DeviceInfo): void {
+    if (!DeviceService.isBleSupported()) {
+      // 系统蓝牙不可用时直接拦截（不做无意义的跳转）。
       this.toast($r('app.string.bleUnavailable'));
       return;
     }
@@ -81,7 +85,7 @@ export struct DeviceListPage {
   }
 
   /** 长按删除：确认后从“我的设备”移除（规格：APK `deleteDeviceTip`）。 */
-  private confirmDelete(device: MockDeviceInfo): void {
+  private confirmDelete(device: DeviceInfo): void {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.deleteDeviceTip'),
       message: device.name,
@@ -101,7 +105,7 @@ export struct DeviceListPage {
     });
   }
 
-  private async runDelete(device: MockDeviceInfo): Promise<void> {
+  private async runDelete(device: DeviceInfo): Promise<void> {
     const ok: boolean = await DeviceListVM.removeDevice(device.id);
     if (ok) {
       this.refreshDevices();
@@ -109,7 +113,7 @@ export struct DeviceListPage {
     }
   }
 
-  private confirmDisconnect(device: MockDeviceInfo): void {
+  private confirmDisconnect(device: DeviceInfo): void {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.whetherDisconnect'),
       message: device.name,
@@ -170,7 +174,7 @@ export struct DeviceListPage {
     .borderRadius(AppTheme.CARD_RADIUS)
     .accessibilityText($r('app.string.addDevice'))
     .onClick(() => {
-      AppNav.push(AppRoutes.DEVICE_SEARCH);
+      AddSheetVM.openDevice();
     })
   }
 
@@ -201,11 +205,12 @@ export struct DeviceListPage {
     .borderRadius(AppTheme.ROW_RADIUS)
     .accessibilityText($r('app.string.addDevice'))
     .onClick(() => {
-      AppNav.push(AppRoutes.DEVICE_SEARCH);
+      AddSheetVM.openDevice();
     })
   }
 
-  build() {
+  @Builder
+  pageContent() {
     Scroll() {
       Column({ space: AppTheme.SPACE_MD }) {
         Text($r('app.string.deviceListTitle'))
@@ -222,12 +227,11 @@ export struct DeviceListPage {
             .fontColor(AppTheme.TEXT_SECONDARY)
             .width('100%')
 
-          ForEach(this.devices, (device: MockDeviceInfo) => {
+          ForEach(this.devices, (device: DeviceInfo) => {
             DeviceCard({
               deviceName: device.name,
               battery: this.batteryOf(device),
               charging: this.chargingOf(device),
-              simulated: !DeviceService.isReal(),
               connected: this.isConnected(device),
               busy: this.pending !== PendingAction.NONE,
               busyLabel: $r('app.string.disconnectingTitle'),
@@ -239,9 +243,12 @@ export struct DeviceListPage {
               },
               onLongPress: () => {
                 this.confirmDelete(device);
+              },
+              onOpen: () => {
+                AppNav.push(AppRoutes.CONTROL);
               }
             })
-          }, (device: MockDeviceInfo) => device.id)
+          }, (device: DeviceInfo) => device.id)
 
           this.addRow()
 
@@ -257,13 +264,26 @@ export struct DeviceListPage {
         left: AppTheme.PAGE_PADDING,
         right: AppTheme.PAGE_PADDING,
         top: this.topInset(),
-        bottom: AppTheme.CONTENT_BOTTOM_INSET
+        bottom: AppTheme.CONTENT_BOTTOM_INSET_TABS
       })
     }
     .width('100%')
     .height('100%')
     .scrollBar(BarState.Off)
     .align(Alignment.TopStart)
+    .backgroundColor(AppTheme.BG)
+  }
+
+  build() {
+    Stack() {
+      if (this.pageEpoch) {
+        this.pageContent()
+      } else {
+        this.pageContent()
+      }
+    }
+    .width('100%')
+    .height('100%')
     .backgroundColor(AppTheme.BG)
   }
 }

@@ -11,13 +11,13 @@ export struct DeviceCard {
   @Prop deviceName: string = '';
   @Prop battery: number = 0;
   @Prop charging: boolean = false;
-  /** 真实设备为 false：卡片不显示“模拟”角标，电量未知时隐藏电量行。 */
-  @Prop simulated: boolean = true;
   @Prop connected: boolean = false;
   @Prop busy: boolean = false;
   @Prop busyLabel: Resource = $r('app.string.connecting');
   onConnect: () => void = () => {};
   onDisconnect: () => void = () => {};
+  /** 已连接时点卡片本体：进入控制页（断开走右侧动作区）。 */
+  onOpen: () => void = () => {};
   onLongPress: () => void = () => {};
 
   private statusColor(): ResourceColor {
@@ -63,11 +63,18 @@ export struct DeviceCard {
       .height(AppTheme.MIN_TOUCH)
       .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM })
     } else if (this.connected) {
-      Text($r('app.string.disconnectDevice'))
-        .fontSize(AppTheme.FONT_BODY)
-        .fontColor(AppTheme.TEXT_SECONDARY)
-        .height(AppTheme.MIN_TOUCH)
-        .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM })
+      Row() {
+        Text($r('app.string.disconnectDevice'))
+          .fontSize(AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .height(AppTheme.MIN_TOUCH)
+          .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM })
+      }
+      .onClick(() => {
+        if (!this.busy) {
+          this.onDisconnect();
+        }
+      })
     } else {
       Text($r('app.string.connectButton'))
         .fontSize(AppTheme.FONT_BODY)
@@ -102,19 +109,6 @@ export struct DeviceCard {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .flexShrink(1)
-          if (this.simulated) {
-            Text($r('app.string.simulationTag'))
-              .fontSize(AppTheme.FONT_TINY)
-              .fontColor(AppTheme.ACCENT)
-              .padding({
-                left: AppTheme.SPACE_XS,
-                right: AppTheme.SPACE_XS,
-                top: 0,
-                bottom: 0
-              })
-              .borderRadius(AppTheme.SPACE_XS)
-              .backgroundColor(AppTheme.ACCENT_SOFT)
-          }
         }
         .width('100%')
 
@@ -155,7 +149,8 @@ export struct DeviceCard {
         return;
       }
       if (this.connected) {
-        this.onDisconnect();
+        // 已连接：点卡片回到控制页；断开走右侧“断开”。
+        this.onOpen();
       } else {
         this.onConnect();
       }
