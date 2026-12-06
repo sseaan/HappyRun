@@ -44,6 +44,38 @@ export class AppTheme {
   static readonly BOTTOM_BAR_MIN_WIDTH: number = 200;
   static readonly BOTTOM_BAR_RADIUS: number = 28;
   static readonly CONTENT_BOTTOM_INSET: number = 104;
+  // 底部悬浮导航栏（豆仓 / 设备 / 记录三个根页），内容需多留一段避让。
+  static readonly TAB_BAR_HEIGHT: number = 56;
+  static readonly TAB_BAR_RADIUS: number = 28;
+  static readonly TAB_BAR_MARGIN: number = 20;
+  static readonly TAB_BAR_SIDE: number = 16;
+  static readonly CONTENT_BOTTOM_INSET_TABS: number = 128;
+  static readonly CHIP_HEIGHT: number = 40;
+  static readonly CHIP_RADIUS: number = 20;
+  static readonly FIELD_HEIGHT: number = 44;
+  static readonly STEPPER_BUTTON_SIZE: number = 40;
+  static readonly BEAN_THUMB_SIZE: number = 40;
+  /** 豆仓堆叠卡片底色（依次用于不同豆子，文字统一白色）。 */
+  static readonly BEAN_PALETTE: string[] = [
+    '#5F7A62',
+    '#A56A7A',
+    '#6B5140',
+    '#5B7467',
+    '#5A7085',
+    '#8A7455'
+  ];
+  static readonly ON_BEAN_CARD: string = '#FFFFFF';
+  static readonly BEAN_HERO: string = '#4F3B2E';
+  static readonly BEAN_CARD_HEIGHT: number = 196;
+  static readonly BEAN_CARD_STEP: number = 70;
+  static readonly STAGE_BAR_HEIGHT: number = 6;
+  static readonly STAGE_MARKER_SIZE: number = 10;
+  /** 底部弹出的添加卡片。 */
+  static readonly SHEET_RADIUS: number = 24;
+  static readonly SHEET_HANDLE_WIDTH: number = 36;
+  static readonly SHEET_HANDLE_HEIGHT: number = 4;
+  /** 记录页日历格子高度。 */
+  static readonly CALENDAR_CELL_HEIGHT: number = 44;
   static readonly MIN_TOUCH: number = 40;
   static readonly RECOMMENDED_TOUCH: number = 48;
   static readonly ICON_SM: number = 16;
@@ -117,8 +149,14 @@ export class AppTheme {
   // 系统语义“确认/成功”色：已连接、完成态；暗色模式自动适配。
   static readonly SUCCESS: ResourceColor = $r('sys.color.confirm');
   static readonly WARNING: string = '#B7791F';
+  static readonly WARNING_SOFT: string = alphaColor(AppTheme.WARNING, 0.14);
   static readonly ERROR: string = '#B3261E';
   static readonly ERROR_SOFT: string = alphaColor(AppTheme.ERROR, 0.12);
+  /** 赏味期（与温度低段共用同一绿色语义）。 */
+  static readonly PEAK: string = '#2E7D5B';
+  static readonly PEAK_SOFT: string = alphaColor(AppTheme.PEAK, 0.14);
+  /** 养豆期时间条：强调色的浅色段。 */
+  static readonly REST_BAR: string = alphaColor(AppTheme.ACCENT, 0.55);
 
   // —— 材质缺失时的兜底（docs/design.md 3.2）——
   static readonly FALLBACK_BORDER_WIDTH: number = 0.5;

@@ -8,7 +8,9 @@ import { DeviceParamsVM } from '../viewmodels/DeviceParamsVM';
 import { DeviceKeys } from '../viewmodels/DeviceKeys';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { CupStatsVM } from '../viewmodels/CupStatsVM';
-import { DeviceService, DeviceLinkKeys } from '../services/device-service';
+import { BeanVM } from '../viewmodels/BeanVM';
+import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
+import { DeviceService } from '../services/device-service';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'HappyRun';
@@ -16,7 +18,7 @@ const TAG: string = 'HappyRun';
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'EntryAbility onCreate');
-    // 材质总开关默认开启；演示走查时可在演示测试页关闭。
+    // 材质总开关默认开启。
     AppStorage.setOrCreate(MaterialPolicy.KEY_ENABLED, true);
     // 持久化：只恢复单位/工作参数/上次设备，连接态与运行态不恢复（规格 6.7）。
     StorageService.init(this.context);
@@ -28,11 +30,15 @@ export default class EntryAbility extends UIAbility {
     });
     CupStatsVM.load().catch(() => {
     });
-    // 连接方式（演示 / 真实 BLE）随重启保留。
-    DeviceService.init();
-    StorageService.loadLinkMode().then((mode) => {
-      if (mode !== null) {
-        AppStorage.setOrCreate(DeviceLinkKeys.MODE, mode);
+    StorageService.loadBeans().then((encoded) => {
+      if (encoded !== null) {
+        BeanVM.restore(encoded);
+      }
+    }).catch(() => {
+    });
+    StorageService.loadCoffeeLogs().then((encoded) => {
+      if (encoded !== null) {
+        CoffeeLogVM.restore(encoded);
       }
     }).catch(() => {
     });

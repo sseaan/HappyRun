@@ -1,4 +1,4 @@
-import { MockConfig } from './mock-config';
+import { AppConfig } from './app-config';
 
 /**
  * 温度单位（本项目内部枚举，默认摄氏）。
@@ -37,9 +37,9 @@ export function modelTemperature(display: number, unit: number): number {
 
 /** 温度范围与默认值：直接沿用 APK 的华氏区间（100–208℉ ≈ 38–98℃）。 */
 export class ParamLimits {
-  static readonly TEMP_MIN_F: number = MockConfig.TEMP_MIN_F;
-  static readonly TEMP_MAX_F: number = MockConfig.TEMP_MAX_F;
-  static readonly TEMP_DEFAULT_F: number = celsiusToFahrenheit(MockConfig.TEMP_DEFAULT_C);
+  static readonly TEMP_MIN_F: number = AppConfig.TEMP_MIN_F;
+  static readonly TEMP_MAX_F: number = AppConfig.TEMP_MAX_F;
+  static readonly TEMP_DEFAULT_F: number = celsiusToFahrenheit(AppConfig.TEMP_DEFAULT_C);
 }
 
 /** 显示单位下的最小/最大温度。 */
@@ -74,8 +74,8 @@ export const FLOW_LEVEL_MEDIUM: number = 1;
 export const FLOW_LEVEL_HIGH: number = 2;
 
 export function flowLevel(flow: number): number {
-  const min: number = MockConfig.FLOW_MIN;
-  const max: number = MockConfig.FLOW_MAX;
+  const min: number = AppConfig.FLOW_MIN;
+  const max: number = AppConfig.FLOW_MAX;
   if (max <= min) {
     return FLOW_LEVEL_MEDIUM;
   }
@@ -115,14 +115,14 @@ export class DeviceParams {
   }
 }
 
-/** 默认参数（演示值，全部来自 mock-config）。 */
+/** 默认参数（设备未回读前的兜底值）。 */
 export function defaultDeviceParams(): DeviceParams {
   return new DeviceParams(
     ParamLimits.TEMP_DEFAULT_F,
-    MockConfig.PRE_SOAK_DEFAULT,
-    MockConfig.STANDSTILL_DEFAULT,
-    MockConfig.EXTRACTION_TIME_DEFAULT,
-    MockConfig.FLOW_DEFAULT,
-    MockConfig.DEFAULT_UNIT_IS_CELSIUS ? TemperatureUnit.CELSIUS : TemperatureUnit.FAHRENHEIT
+    AppConfig.PRE_SOAK_DEFAULT,
+    AppConfig.STANDSTILL_DEFAULT,
+    AppConfig.EXTRACTION_TIME_DEFAULT,
+    AppConfig.FLOW_DEFAULT,
+    AppConfig.DEFAULT_UNIT_IS_CELSIUS ? TemperatureUnit.CELSIUS : TemperatureUnit.FAHRENHEIT
   );
 }

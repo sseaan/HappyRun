@@ -11,11 +11,18 @@ export class AppRoutes {
   /** 控制页发起的重连：同一个过渡页，只是失败时的返回目标不同。 */
   static readonly RECONNECT: string = 'reconnect';
   static readonly SETTING: string = 'setting';
-  static readonly DEMO_TESTS: string = 'demo-tests';
+  /** 控制页的「健康管理」：杯数统计（已移回设备侧）。 */
   static readonly CUP_STATS: string = 'cup-stats';
-  static readonly DEVICE_SEARCH: string = 'device-search';
+  /** 设备控制页：NavDestination，标题栏用 HDS 原生返回键。 */
+  static readonly CONTROL: string = 'control';
   static readonly MORE_SETTINGS: string = 'more-settings';
   static readonly APPOINTMENT: string = 'appointment';
+  /** 豆子详情（param 为 Bean id）。 */
+  static readonly BEAN_DETAIL: string = 'bean-detail';
+  /** 豆子新增 / 编辑（param 为 Bean id，空串表示新增）。 */
+  static readonly BEAN_EDIT: string = 'bean-edit';
+  /** 添加咖啡记录（param 为可选 Bean id，用于「记一杯」预选豆子）。 */
+  static readonly COFFEE_LOG_ADD: string = 'coffee-log-add';
 }
 
 /** One navigation target shown by the temporary M0 scaffold panel. */
@@ -33,16 +40,14 @@ export function routeTargets(): RouteTarget[] {
   return [
     new RouteTarget(AppRoutes.DEVICE_LIST, $r('app.string.deviceListTitle')),
     new RouteTarget(AppRoutes.CONNECT, $r('app.string.connectPageTitle')),
-    new RouteTarget(AppRoutes.SETTING, $r('app.string.personSetting')),
-    new RouteTarget(AppRoutes.DEMO_TESTS, $r('app.string.demoTestsTitle'))
+    new RouteTarget(AppRoutes.SETTING, $r('app.string.personSetting'))
   ];
 }
 
 export function secondaryRouteTargets(): RouteTarget[] {
   return [
     new RouteTarget(AppRoutes.CONNECT, $r('app.string.connectPageTitle')),
-    new RouteTarget(AppRoutes.SETTING, $r('app.string.personSetting')),
-    new RouteTarget(AppRoutes.DEMO_TESTS, $r('app.string.demoTestsTitle'))
+    new RouteTarget(AppRoutes.SETTING, $r('app.string.personSetting'))
   ];
 }
 
@@ -64,7 +69,7 @@ export class AppNav {
   }
 
   /** Pushes a destination; the device list is the root, so it clears the stack. */
-  static push(route: string, param: Object | null = null): void {
+  static push(route: string, param: string | null = null): void {
     const stack: NavPathStack | null = AppNav.stack;
     if (stack === null) {
       return;
@@ -73,6 +78,16 @@ export class AppNav {
       stack.clear(true);
       return;
     }
+    stack.pushPathByName(route, param);
+  }
+
+  /** 清空栈并放入一个新的目标（连接成功后进入控制页，避免返回连接过渡页）。 */
+  static resetTo(route: string, param: string | null = null): void {
+    const stack: NavPathStack | null = AppNav.stack;
+    if (stack === null) {
+      return;
+    }
+    stack.clear(false);
     stack.pushPathByName(route, param);
   }
 

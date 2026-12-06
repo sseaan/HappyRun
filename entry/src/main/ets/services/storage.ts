@@ -1,9 +1,13 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { DeviceParams, defaultDeviceParams } from '../domain/device-params';
-import { MockConfig } from '../domain/mock-config';
+import { AppConfig } from '../domain/app-config';
 
 const STORE_NAME: string = 'happyrun_settings';
+/** 豆仓单独一个偏好库：清理设备设置时不误删用户咖啡豆记录。 */
+const BEAN_STORE_NAME: string = 'happyrun_beans';
+const KEY_BEANS: string = 'beans.list';
+const KEY_COFFEE_LOGS: string = 'logs.list';
 const KEY_PRESET_TEMP_F: string = 'params.presetTempF';
 const KEY_PRE_SOAK: string = 'params.preSoak';
 const KEY_STANDSTILL: string = 'params.standstill';
@@ -14,7 +18,6 @@ const KEY_LAST_DEVICE_ID: string = 'device.lastId';
 const KEY_LAST_DEVICE_NAME: string = 'device.lastName';
 const KEY_CUP_STATS: string = 'stats.cups';
 const KEY_DEVICE_LIST: string = 'device.list';
-const KEY_LINK_MODE: string = 'device.linkMode';
 
 /**
  * 本地偏好持久化（M6，规格 6.7）。
@@ -25,6 +28,7 @@ const KEY_LINK_MODE: string = 'device.linkMode';
 export class StorageService {
   private static context: common.Context | null = null;
   private static prefs: preferences.Preferences | null = null;
+  private static beanPrefs: preferences.Preferences | null = null;
 
   static init(context: common.Context): void {
     StorageService.context = context;
@@ -47,6 +51,23 @@ export class StorageService {
     try {
       const prefs: preferences.Preferences = await preferences.getPreferences(context, STORE_NAME);
       StorageService.prefs = prefs;
+      return prefs;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  private static async beanStore(): Promise<preferences.Preferences | null> {
+    if (StorageService.beanPrefs !== null) {
+      return StorageService.beanPrefs;
+    }
+    const context: common.Context | null = StorageService.context;
+    if (context === null) {
+      return null;
+    }
+    try {
+      const prefs: preferences.Preferences = await preferences.getPreferences(context, BEAN_STORE_NAME);
+      StorageService.beanPrefs = prefs;
       return prefs;
     } catch (error) {
       return null;
@@ -96,7 +117,7 @@ export class StorageService {
     }
   }
 
-  /** 记录上次连接的设备（唯一 Mock 设备）。 */
+  /** 记录上次连接的设备。 */
   static async saveLastDevice(deviceId: string, name: string): Promise<void> {
     try {
       const store: preferences.Preferences | null = await StorageService.store();
@@ -117,7 +138,7 @@ export class StorageService {
       if (store === null) {
         return null;
       }
-      const name: string = String(await store.get(KEY_LAST_DEVICE_NAME, MockConfig.DEVICE_NAME));
+      const name: string = String(await store.get(KEY_LAST_DEVICE_NAME, ''));
       return name.length > 0 ? name : null;
     } catch (error) {
       return null;
@@ -183,36 +204,65 @@ export class StorageService {
     }
   }
 
-  /** 连接方式（演示 / 真实 BLE）。 */
-  static async saveLinkMode(mode: number): Promise<void> {
+  /** 豆仓记录（编码串，格式由 BeanVM 定义）。 */
+  static async saveBeans(encoded: string): Promise<void> {
     try {
-      const store: preferences.Preferences | null = await StorageService.store();
+      const store: preferences.Preferences | null = await StorageService.beanStore();
       if (store === null) {
         return;
       }
-      await store.put(KEY_LINK_MODE, mode);
+      await store.put(KEY_BEANS, encoded);
       await store.flush();
     } catch (error) {
       // 忽略持久化失败。
     }
   }
 
-  static async loadLinkMode(): Promise<number | null> {
+  static async loadBeans(): Promise<string | null> {
     try {
-      const store: preferences.Preferences | null = await StorageService.store();
+      const store: preferences.Preferences | null = await StorageService.beanStore();
       if (store === null) {
         return null;
       }
-      if (!await store.has(KEY_LINK_MODE)) {
+      if (!await store.has(KEY_BEANS)) {
         return null;
       }
-      return Number(await store.get(KEY_LINK_MODE, 0));
+      return String(await store.get(KEY_BEANS, ''));
     } catch (error) {
       return null;
     }
   }
 
-  /** 清除本地设置：偏好全部清空（“清除本地设置”）。 */
+  /** 咖啡摄入记录（编码串，格式由 CoffeeLogVM 定义）。 */
+  static async saveCoffeeLogs(encoded: string): Promise<void> {
+    try {
+      const store: preferences.Preferences | null = await StorageService.beanStore();
+      if (store === null) {
+        return;
+      }
+      await store.put(KEY_COFFEE_LOGS, encoded);
+      await store.flush();
+    } catch (error) {
+      // 忽略持久化失败。
+    }
+  }
+
+  static async loadCoffeeLogs(): Promise<string | null> {
+    try {
+      const store: preferences.Preferences | null = await StorageService.beanStore();
+      if (store === null) {
+        return null;
+      }
+      if (!await store.has(KEY_COFFEE_LOGS)) {
+        return null;
+      }
+      return String(await store.get(KEY_COFFEE_LOGS, ''));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /** 清除本地设置：偏好全部清空（“清除本地设置”，不含豆仓）。 */
   static async clearAll(): Promise<void> {
     try {
       const store: preferences.Preferences | null = await StorageService.store();

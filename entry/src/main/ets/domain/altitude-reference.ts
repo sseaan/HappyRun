@@ -1,4 +1,4 @@
-/** 海拔—参考上限温度表（演示数据，按截图参考值整理）。 */
+/** 海拔—参考上限温度表（按官方 App 的参考值整理）。 */
 export class AltitudePoint {
   readonly altitudeM: number;
   readonly maxC: number;

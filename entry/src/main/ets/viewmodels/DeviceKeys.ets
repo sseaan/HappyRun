@@ -14,14 +14,14 @@ export class DeviceKeys {
   static readonly BATTERY: string = 'deviceListBattery';
   static readonly CHARGING: string = 'deviceListCharging';
   static readonly PENDING: string = 'deviceListPending';
-  /**
-   * 是否处于控制页（原 APK 连接成功后会把设备列表 pop 掉）。
-   * 与“是否连接”分开：意外断连时仍停在控制页，显式断开才回列表。
-   */
-  static readonly IN_CONTROL: string = 'deviceInControl';
   /** 已添加设备列表（编码 `id|name|battery|charging;...`），支持多设备。 */
   static readonly DEVICES: string = 'deviceListDevices';
+  /** 设备列表增删时自增，用于根页面强制重建。 */
+  static readonly REVISION: string = 'deviceListRevision';
   static readonly CONNECTED_ID: string = 'deviceConnectedId';
   static readonly TARGET_ID: string = 'deviceTargetId';
   static readonly TARGET_NAME: string = 'deviceTargetName';
+  /** 设备信息（0x08 回包）：固件版本 / 硬件型号。 */
+  static readonly FIRMWARE: string = 'deviceFirmware';
+  static readonly MODEL: string = 'deviceModel';
 }

@@ -102,7 +102,7 @@ export enum ConnectStage {
   INITIALIZING = 2
 }
 
-/** 连接失败原因（规格 6.3 的文案映射键，M6 演示注入会用到一部分）。 */
+/** 连接失败原因（规格 6.3 的文案映射键）。 */
 export enum ConnectFailure {
   NONE = 0,
   BLUETOOTH_OFF = 1,
