@@ -7,23 +7,34 @@ import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { ConnectVM } from '../viewmodels/ConnectVM';
 import { ControlVM } from '../viewmodels/ControlVM';
 import { DeviceParamsVM } from '../viewmodels/DeviceParamsVM';
-import { DemoInjection } from '../services/demo-injection';
 import { DeviceListPage } from './DeviceListPage';
 import { ConnectPage } from './ConnectPage';
 import { ControlPage } from './ControlPage';
 import { SettingPage } from './SettingPage';
-import { DemoTestsPage } from './DemoTestsPage';
+import { StatsPage } from './StatsPage';
 import { CupStatsPage } from './CupStatsPage';
-import { DeviceSearchPage } from './DeviceSearchPage';
+import { BeanEditPage } from './BeanEditPage';
+import { BeanDetailPage } from './BeanDetailPage';
+import { CoffeeLogEditPage } from './CoffeeLogEditPage';
 import { MoreSettingsPage } from './MoreSettingsPage';
 import { AppointmentPage } from './AppointmentPage';
+import { BeanCellarPage } from './BeanCellarPage';
 import { AppointmentVM } from '../viewmodels/AppointmentVM';
 import { CupStatsVM } from '../viewmodels/CupStatsVM';
+import { BeanVM } from '../viewmodels/BeanVM';
+import { ShellTab, ShellVM } from '../viewmodels/ShellVM';
+import { FloatingTabBar } from '../components/FloatingTabBar';
+import { DeviceAddSheet } from '../components/DeviceAddSheet';
+import { AddSheetMode, AddSheetVM } from '../viewmodels/AddSheetVM';
+import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
 
 /**
- * 唯一 Activity 级页面：持有 NavPathStack，设备列表是导航根。
+ * 唯一 Activity 级页面：持有 NavPathStack。
  *
- * 设计约束（PLAN 第 8 节）：
+ * 导航根现在是三个同层页面（设备 / 豆仓 / 记录）的壳，底部是悬浮导航栏；
+ * 控制页、连接过渡、设置、豆子编辑都是 NavDestination，返回统一用 HDS 原生返回键。
+ *
+ * 设计约束（AGENT.md 第 4 节）：
  * - 页面不直接持有计时器或模拟状态；
  * - 路由集中在 AppRoutes/routeMap，页面通过 AppNav 跳转。
  */
@@ -31,9 +42,25 @@ import { CupStatsVM } from '../viewmodels/CupStatsVM';
 @Component
 struct Index {
   private stack: NavPathStack = new NavPathStack();
-  /** 已连接时导航根换成控制页（原 APK 连接后会把设备列表 pop 掉）。 */
-  @StorageProp('deviceInControl') inControl: boolean = false;
-  @StorageProp('deviceListDeviceName') deviceName: string = '';
+  private swiperController: SwiperController = new SwiperController();
+  @StorageProp('shellTab') @Watch('onTabChanged') tab: number = ShellTab.DEVICES;
+  @StorageProp('addSheetMode') @Watch('onSheetMode') sheetMode: number = AddSheetMode.NONE;
+  /** 自定义底部卡片是否显示。 */
+  @State private sheetVisible: boolean = false;
+
+  onSheetMode(): void {
+    this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
+  }
+
+  /** 外部切换 tab（记录页/健康管理、清理设置）时同步根 Tabs。 */
+  onTabChanged(): void {
+    this.swiperController.changeIndex(this.tab, true);
+  }
+
+  private closeSheet(): void {
+    this.sheetVisible = false;
+    AddSheetVM.close();
+  }
 
   aboutToAppear(): void {
     AppStorage.setOrCreate(MaterialPolicy.KEY_ENABLED, MaterialPolicy.enabled());
@@ -42,21 +69,14 @@ struct Index {
     DeviceParamsVM.init();
     ControlVM.init();
     CupStatsVM.init();
+    BeanVM.init();
+    CoffeeLogVM.init();
+    AddSheetVM.init();
+    ShellVM.init();
     AppointmentVM.init();
     AppointmentVM.startWatch();
-    DemoInjection.init();
     AppNav.attach(this.stack);
-  }
-
-  private rootTitleBar(): Record<string, Object> {
-    const title: ResourceStr = this.deviceName.length > 0
-      ? this.deviceName
-      : $r('app.string.controlTitle');
-    if (!this.inControl) {
-      return immersiveTitleBar(title);
-    }
-    // 控制页标题栏只显示设备名；“更多设置”改为首页磁贴。
-    return immersiveTitleBar(title);
+    this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
   }
 
   @Builder
@@ -65,14 +85,18 @@ struct Index {
       ConnectPage({ fromControl: false })
     } else if (name === AppRoutes.RECONNECT) {
       ConnectPage({ fromControl: true })
+    } else if (name === AppRoutes.CONTROL) {
+      ControlPage()
     } else if (name === AppRoutes.SETTING) {
       SettingPage()
-    } else if (name === AppRoutes.DEMO_TESTS) {
-      DemoTestsPage()
     } else if (name === AppRoutes.CUP_STATS) {
       CupStatsPage()
-    } else if (name === AppRoutes.DEVICE_SEARCH) {
-      DeviceSearchPage()
+    } else if (name === AppRoutes.BEAN_DETAIL) {
+      BeanDetailPage({ beanId: this.routeParam(param) })
+    } else if (name === AppRoutes.BEAN_EDIT) {
+      BeanEditPage({ beanId: this.routeParam(param) })
+    } else if (name === AppRoutes.COFFEE_LOG_ADD) {
+      CoffeeLogEditPage({ initialBeanId: this.routeParam(param) })
     } else if (name === AppRoutes.MORE_SETTINGS) {
       MoreSettingsPage()
     } else if (name === AppRoutes.APPOINTMENT) {
@@ -80,17 +104,209 @@ struct Index {
     }
   }
 
-  build() {
-    HdsNavigation(this.stack) {
-      if (this.inControl) {
-        ControlPage()
+  /** 路由 param 可能是 null（未传）或 id 字符串。 */
+  private routeParam(param: Object): string {
+    const text: string = String(param);
+    return text === 'undefined' || text === 'null' ? '' : text;
+  }
+
+  @Builder
+  addMenuRow(kind: number, icon: Resource, title: Resource, desc: Resource) {
+    Row({ space: AppTheme.SPACE_MD }) {
+      Stack() {
+        SymbolGlyph(icon)
+          .fontSize(AppTheme.ICON_LG)
+          .fontColor([AppTheme.ACCENT])
+      }
+      .width(AppTheme.BEAN_THUMB_SIZE)
+      .height(AppTheme.BEAN_THUMB_SIZE)
+      .borderRadius(AppTheme.ROW_RADIUS)
+      .backgroundColor(AppTheme.ACCENT_SOFT)
+
+      Column({ space: AppTheme.SPACE_XS }) {
+        Text(title)
+          .fontSize(AppTheme.FONT_TITLE)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+        Text(desc)
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+          .maxLines(1)
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(AppTheme.ICON_SM)
+        .fontColor([AppTheme.TEXT_TERTIARY])
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .accessibilityText(title)
+    .onClick(() => {
+      this.closeSheet();
+      if (kind === 1) {
+        AppNav.push(AppRoutes.BEAN_EDIT, '');
       } else {
-        DeviceListPage()
+        AppNav.push(AppRoutes.COFFEE_LOG_ADD, '');
+      }
+    })
+  }
+
+  @Builder
+  addMenu() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.addMenuTitle'))
+          .fontSize(AppTheme.FONT_HEADING)
+          .fontWeight(AppTheme.WEIGHT_BOLD)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .layoutWeight(1)
+        Stack() {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(AppTheme.ICON_MD)
+            .fontColor([AppTheme.TEXT_SECONDARY])
+        }
+        .width(AppTheme.MIN_TOUCH)
+        .height(AppTheme.MIN_TOUCH)
+        .borderRadius(AppTheme.MIN_TOUCH / 2)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+        .accessibilityText($r('app.string.cancelTitle'))
+        .onClick(() => {
+          this.closeSheet();
+        })
+      }
+      .width('100%')
+      .padding({ top: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_XS })
+
+      this.addMenuRow(1, $r('sys.symbol.bag_fill'), $r('app.string.addMenuBean'),
+        $r('app.string.addMenuBeanDesc'))
+      this.addMenuRow(2, $r('sys.symbol.bolt_fill'), $r('app.string.addMenuLog'),
+        $r('app.string.addMenuLogDesc'))
+    }
+    .width('100%')
+    .padding({
+      left: AppTheme.PAGE_PADDING,
+      right: AppTheme.PAGE_PADDING,
+      bottom: AppTheme.SPACE_XL
+    })
+    .backgroundColor(AppTheme.BG)
+  }
+
+  @Builder
+  addSheetContent() {
+    if (this.sheetMode === AddSheetMode.MENU) {
+      this.addMenu()
+    } else if (this.sheetMode === AddSheetMode.DEVICE) {
+      DeviceAddSheet({
+        onClose: (added: boolean) => {
+          this.closeSheet();
+        }
+      })
+    }
+  }
+
+  @Builder
+  sheetHandle() {
+    Row() {
+      Row()
+        .width(AppTheme.SHEET_HANDLE_WIDTH)
+        .height(AppTheme.SHEET_HANDLE_HEIGHT)
+        .borderRadius(AppTheme.SHEET_HANDLE_HEIGHT / 2)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+    }
+    .width('100%')
+    .height(AppTheme.SPACE_XL)
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  sheetOverlay() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(AppTheme.SCRIM)
+        .onClick(() => {
+          this.closeSheet();
+        })
+        .transition(TransitionEffect.OPACITY.animation({ duration: 150 }))
+
+      if (this.sheetMode === AddSheetMode.MENU) {
+        Column() {
+          this.sheetHandle()
+          this.addSheetContent()
+        }
+        .width('100%')
+        .backgroundColor(AppTheme.BG)
+        .borderRadius({ topLeft: AppTheme.SHEET_RADIUS, topRight: AppTheme.SHEET_RADIUS })
+        .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
+          .animation({ duration: 250, curve: Curve.EaseOut }))
+      } else {
+        Column() {
+          this.sheetHandle()
+          Column() {
+            this.addSheetContent()
+          }
+          .width('100%')
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .height('64%')
+        .backgroundColor(AppTheme.BG)
+        .borderRadius({ topLeft: AppTheme.SHEET_RADIUS, topRight: AppTheme.SHEET_RADIUS })
+        .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
+          .animation({ duration: 250, curve: Curve.EaseOut }))
       }
     }
-    .titleBar(this.rootTitleBar())
+    .width('100%')
+    .height('100%')
+  }
+
+  build() {
+    HdsNavigation(this.stack) {
+      Stack({ alignContent: Alignment.Bottom }) {
+        // 根 Swiper：三个根页左右滑动切换，带 280ms 原生位移动画。
+        Swiper(this.swiperController) {
+          DeviceListPage()
+          BeanCellarPage()
+          StatsPage()
+        }
+        .indicator(false)
+        .loop(false)
+        .disableSwipe(false)
+        .duration(280)
+        .curve(Curve.EaseOut)
+        .width('100%')
+        .height('100%')
+        .onChange((index: number) => {
+          ShellVM.select(index);
+        })
+
+        FloatingTabBar({
+          selected: this.tab,
+          onSelect: (index: number) => {
+            ShellVM.select(index);
+            this.swiperController.changeIndex(index, true);
+          },
+          onAdd: () => {
+            AddSheetVM.openMenu();
+          }
+        })
+
+        if (this.sheetVisible) {
+          this.sheetOverlay()
+        }
+      }
+      .width('100%')
+      .height('100%')
+    }
+    .titleBar(immersiveTitleBar($r('app.string.controlTitle')))
     .titleMode(HdsNavigationTitleMode.MINI)
-    .hideTitleBar(!this.inControl)
+    // 根页面各自画大标题；HDS 标题栏只给 NavDestination 用。
+    .hideTitleBar(true)
     .mode(NavigationMode.Stack)
     .navDestination(this.routeMap)
     .hideBackButton(true)
