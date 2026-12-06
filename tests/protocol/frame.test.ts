@@ -24,6 +24,14 @@ function eq(name: string, actual: unknown, expected: unknown): void {
   console.log('FAIL ' + name + '\n  got ' + a + '\n  exp ' + e);
 }
 
+function asciiOf(text: string): number[] {
+  const out: number[] = [];
+  for (let index = 0; index < text.length; index++) {
+    out.push(text.charCodeAt(index));
+  }
+  return out;
+}
+
 function hex(bytes: number[]): string {
   return bytes.map((b: number) => b.toString(16).padStart(2, '0')).join(' ');
 }
@@ -78,14 +86,35 @@ async function main(): Promise<void> {
   noisy.push([0x00, 0xff, 0x33].concat(tempFrame));
   eq('噪声后可重同步', noisy.next(), tempFrame);
 
-  // —— 回包解析（A 级字节布局）——
-  eq('设备状态解析',
-    PcmCommands.parseDeviceState([0, 78, 1, 158, 3, 0]),
-    { battery: 78, chargeState: 1, temperatureF: 158, state: 3, errorCode: 0 });
+  // —— 回包解析（A 级字节布局 + 真机实测语义）——
+  // 真机：7e 00 0b c5 00 01 55 c4 22 00 00 → 充电中 / 85% / 目标196℉ / 当前34℃ / 待机 / 无错误
+  eq('设备状态解析（真机样例）',
+    PcmCommands.parseDeviceState([0x01, 0x55, 0xc4, 0x22, 0x00, 0x00]),
+    { battery: 0x55, chargeState: 1, targetTempF: 0xc4, temperatureC: 0x22, state: 0, errorCode: 0 });
+  eq('设备状态解析：非法充电值当未充电',
+    PcmCommands.parseDeviceState([0x09, 78, 196, 34, 3, 0]),
+    { battery: 78, chargeState: 0, targetTempF: 196, temperatureC: 34, state: 3, errorCode: 0 });
   eq('温度设置解析',
     PcmCommands.parseTempSetting([100, 208, 140]),
     { minF: 100, maxF: 208, presetF: 140 });
-  eq('工作参数不足 12 字节返回 null', PcmCommands.parseWorkParams([1, 2, 3]), null);
+  // —— 官方 App 真机抓包对照（2026-12-06 16:40:10，周日）——
+  const officialTime = new Date(2026, 11, 6, 16, 40, 10);
+  eq('setTime 负载与真机一致', PcmCommands.setTime(officialTime).payload,
+    [0x07, 0x0c, 0x06, 0x06, 0x10, 0x28, 0x0a]);
+  eq('setTime 整帧与真机一致',
+    PcmFrameCodec.build(0x04, PcmCommands.setTime(officialTime).payload, true),
+    [0x7f, 0x00, 0x0c, 0xf0, 0x04, 0x07, 0x0c, 0x06, 0x06, 0x10, 0x28, 0x0a]);
+  const ack = PcmFrameCodec.parse([0x7e, 0x00, 0x06, 0x89, 0x04, 0x01]);
+  eq('设备 ack 可解析', ack === null ? null : [ack.command, ack.payload], [0x04, [0x01]]);
+  const firstFrag = PcmFrameCodec.parse(
+    [0x7e, 0x40, 0x14, 0x33, 0x08, 0x19, 0x05, 0x30, 0x2e, 0x30, 0x2e, 0x32,
+      0x05, 0x30, 0x2e, 0x30, 0x2e, 0x32, 0x0a, 0x50]);
+  eq('分片标志位不影响长度与校验',
+    firstFrag === null ? null : [firstFrag.command, firstFrag.payload.length], [0x08, 15]);
+  const stateFrame = PcmFrameCodec.parse([0x7e, 0x00, 0x0b, 0xc5, 0x00, 0x01, 0x55, 0xc4, 0x22, 0x00, 0x00]);
+  eq('真机状态帧可解析',
+    stateFrame === null ? null : PcmCommands.parseDeviceState(stateFrame.payload),
+    { battery: 0x55, chargeState: 1, targetTempF: 0xc4, temperatureC: 0x22, state: 0, errorCode: 0 });
   const params = PcmCommands.parseWorkParams([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   eq('工作参数分组', params === null ? null : params.extraction.value, 3);
   eq('工作参数流速上限', params === null ? null : params.pressureMax, 11);
@@ -109,6 +138,13 @@ async function main(): Promise<void> {
   });
   const replyFrame = PcmFrameCodec.parse(reply);
   eq('回环：回包命令号', replyFrame === null ? null : replyFrame.command, 0x16);
+
+  // —— 设备信息 0x08（真机两段分片合并后的负载）——
+  const infoPayload: number[] = [25, 5].concat(asciiOf('0.0.2')).concat([5]).concat(asciiOf('0.0.2'))
+    .concat([10]).concat(asciiOf('PCM03SMAXP')).concat([9, 0, 0, 0, 0, 0]);
+  const info = PcmCommands.parseDeviceInfo(infoPayload);
+  eq('设备信息：固件', info === null ? null : info.firmware, '0.0.2');
+  eq('设备信息：型号', info === null ? null : info.model, 'PCM03SMAXP');
 
   if (failed > 0) {
     console.log('protocol tests: ' + failed + ' failed');

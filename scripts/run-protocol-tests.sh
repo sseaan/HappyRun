@@ -26,13 +26,17 @@ echo "tsc: $TSC"
 $TSC --target es2020 --module commonjs --strict false --skipLibCheck --outDir "$OUT" \
   "$ROOT/tests/protocol/frame.test.ts" \
   "$ROOT/tests/protocol/link.test.ts" \
+  "$ROOT/tests/protocol/adv.test.ts" \
   "$BLE/pcm-frame.ts" \
   "$BLE/pcm-commands.ts" \
   "$BLE/pcm-link.ts" \
   "$BLE/ble-constants.ts" \
+  "$BLE/ble-adv.ts" \
+  "$BLE/ble-scan-match.ts" \
   "$BLE/ble-transport.ts" \
   "$BLE/loopback-ble-transport.ts" \
   "$DOMAIN/device-state.ts"
 
 node "$OUT/tests/protocol/frame.test.js"
 node "$OUT/tests/protocol/link.test.js"
+node "$OUT/tests/protocol/adv.test.js"
