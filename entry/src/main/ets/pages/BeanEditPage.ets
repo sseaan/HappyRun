@@ -1,0 +1,969 @@
+import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit';
+import { AppNav } from '../common/AppRoutes';
+import { AppTheme } from '../common/AppTheme';
+import { immersiveTitleBar, titleBarAction } from '../common/HdsTitleBar';
+import {
+  Bean,
+  BeanCategory,
+  BeanComposition,
+  BeanRules,
+  ProcessType,
+  RoastLevel,
+  StorageEvent
+} from '../domain/bean';
+import { BeanVM } from '../viewmodels/BeanVM';
+import { BeanImageService } from '../services/bean-image';
+import { BeanStageBar } from '../components/BeanStageBar';
+
+const OPTION_CATEGORY: number = 0;
+const OPTION_COMPOSITION: number = 1;
+const OPTION_ROAST: number = 2;
+const OPTION_PROCESS: number = 3;
+
+const FIELD_NAME: number = 1;
+const FIELD_GRAMS: number = 2;
+const FIELD_PRICE: number = 3;
+const FIELD_ORIGIN: number = 4;
+const FIELD_ESTATE: number = 5;
+const FIELD_VARIETY: number = 6;
+const FIELD_ALTITUDE: number = 7;
+const FIELD_REMAIN: number = 8;
+const FIELD_ROASTER: number = 9;
+const FIELD_BLEND: number = 10;
+
+/**
+ * 豆子新增 / 编辑表单。
+ *
+ * 字段顺序与豆仓首页展示顺序一致：基本信息 → 规格与价格（实时算克价）
+ * → 产地 → 处理与烘焙 → 养豆 / 赏味（实时预览时间条）→ 风味。
+ * 作为二级页面（NavDestination）打开；保存走标题栏右侧动作，返回走 HDS 原生返回键。
+ */
+@Component
+export struct BeanEditPage {
+  @Prop beanId: string = '';
+  @State private draftId: string = BeanVM.newId();
+  @State private imageUri: string = '';
+  @State private cuttingOut: boolean = false;
+  private originalImageUri: string = '';
+  @State private name: string = '';
+  @State private gramsText: string = '';
+  @State private remainText: string = '';
+  @State private priceText: string = '';
+  @State private origin: string = '';
+  @State private roast: number = RoastLevel.MEDIUM;
+  @State private estate: string = '';
+  @State private processes: number[] = [];
+  @State private variety: string = '';
+  @State private altitude: string = '';
+  @State private roaster: string = '';
+  @State private blendComponents: string = '';
+  @State private storageOpened: boolean = false;
+  @State private storageRefrigerated: boolean = false;
+  @State private storageEvents: StorageEvent[] = [];
+  @State private roastDate: string = '';
+  @State private flavors: string[] = [];
+  @State private category: number = BeanCategory.POUR_OVER;
+  @State private composition: number = BeanComposition.SOE;
+  @State private restDays: number = BeanRules.DEFAULT_REST_DAYS;
+  @State private peakDays: number = BeanRules.DEFAULT_PEAK_DAYS;
+  @State private flavorDraft: string = '';
+
+  private categoryOptions: number[] = [BeanCategory.POUR_OVER, BeanCategory.ESPRESSO];
+  private compositionOptions: number[] = [BeanComposition.SOE, BeanComposition.BLEND];
+  private roastOptions: number[] = [
+    RoastLevel.ULTRA_LIGHT,
+    RoastLevel.LIGHT,
+    RoastLevel.MEDIUM,
+    RoastLevel.MEDIUM_DARK,
+    RoastLevel.DARK
+  ];
+  private processOptions: number[] = [
+    ProcessType.WASHED,
+    ProcessType.NATURAL,
+    ProcessType.HONEY,
+    ProcessType.ANAEROBIC,
+    ProcessType.OTHER
+  ];
+
+  aboutToAppear(): void {
+    if (this.beanId.length > 0) {
+      const bean: Bean | null = BeanVM.find(this.beanId);
+      if (bean !== null) {
+        this.name = bean.name;
+        this.gramsText = this.plainNumber(bean.grams);
+        this.remainText = bean.remainGrams.toString();
+        this.priceText = this.plainNumber(bean.price);
+        this.origin = bean.origin;
+        this.roast = bean.roast;
+        this.estate = bean.estate;
+        this.processes = this.copyNumbers(bean.processes);
+        this.variety = bean.variety;
+        this.altitude = bean.altitude;
+        this.roaster = bean.roaster;
+        this.blendComponents = bean.blendComponents;
+        this.storageOpened = bean.storageOpened;
+        this.storageRefrigerated = bean.storageRefrigerated;
+        this.storageEvents = this.copyEvents(bean.storageEvents);
+        this.roastDate = bean.roastDate;
+        this.flavors = this.copyStrings(bean.flavors);
+        this.category = bean.category;
+        this.composition = bean.composition;
+        this.restDays = bean.restDays;
+        this.peakDays = bean.peakDays;
+        this.imageUri = bean.imageUri;
+        this.originalImageUri = bean.imageUri;
+      }
+    }
+    if (this.roastDate.length === 0) {
+      this.roastDate = BeanRules.todayKey();
+    }
+  }
+
+  private plainNumber(value: number): string {
+    if (value <= 0) {
+      return '';
+    }
+    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+  }
+
+  private copyNumbers(values: number[]): number[] {
+    const result: number[] = [];
+    for (let index = 0; index < values.length; index++) {
+      result.push(values[index]);
+    }
+    return result;
+  }
+
+  private copyStrings(values: string[]): string[] {
+    const result: string[] = [];
+    for (let index = 0; index < values.length; index++) {
+      result.push(values[index]);
+    }
+    return result;
+  }
+
+  private copyEvents(values: StorageEvent[]): StorageEvent[] {
+    const result: StorageEvent[] = [];
+    for (let index = 0; index < values.length; index++) {
+      result.push(new StorageEvent(values[index].at, values[index].opened, values[index].refrigerated));
+    }
+    return result;
+  }
+
+  private pageTitle(): Resource {
+    return this.beanId.length > 0 ? $r('app.string.beanEditTitle') : $r('app.string.beanAddTitle');
+  }
+
+  private toast(message: Resource): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message });
+    } catch (error) {
+      // Toast 属于可选反馈。
+    }
+  }
+
+  private gramsValue(): number {
+    const value: number = Number(this.gramsText);
+    return Number.isNaN(value) ? 0 : value;
+  }
+
+  private priceValue(): number {
+    const value: number = Number(this.priceText);
+    return Number.isNaN(value) ? 0 : value;
+  }
+
+  /** 剩余克数：留空视为整包，超出总量则截到总量。 */
+  private remainValue(): number {
+    if (this.remainText.trim().length === 0) {
+      return this.gramsValue();
+    }
+    const value: number = Number(this.remainText);
+    if (Number.isNaN(value)) {
+      return this.gramsValue();
+    }
+    return Math.max(0, Math.min(this.gramsValue(), value));
+  }
+
+  private perGramText(): string {
+    return BeanRules.pricePerGramOf(this.gramsValue(), this.priceValue()).toFixed(2);
+  }
+
+  private roastLabel(roast: number): Resource {
+    if (roast === RoastLevel.ULTRA_LIGHT) {
+      return $r('app.string.roastUltraLight');
+    }
+    if (roast === RoastLevel.LIGHT) {
+      return $r('app.string.roastLight');
+    }
+    if (roast === RoastLevel.MEDIUM_DARK) {
+      return $r('app.string.roastMediumDark');
+    }
+    if (roast === RoastLevel.DARK) {
+      return $r('app.string.roastDark');
+    }
+    return $r('app.string.roastMedium');
+  }
+
+  private categoryLabel(category: number): Resource {
+    return category === BeanCategory.ESPRESSO
+      ? $r('app.string.categoryEspresso')
+      : $r('app.string.categoryPourOver');
+  }
+
+  private compositionLabel(composition: number): Resource {
+    return composition === BeanComposition.BLEND
+      ? $r('app.string.compositionBlend')
+      : $r('app.string.compositionSoe');
+  }
+
+  private processLabel(process: number): Resource {
+    if (process === ProcessType.WASHED) {
+      return $r('app.string.processWashed');
+    }
+    if (process === ProcessType.NATURAL) {
+      return $r('app.string.processNatural');
+    }
+    if (process === ProcessType.HONEY) {
+      return $r('app.string.processHoney');
+    }
+    if (process === ProcessType.ANAEROBIC) {
+      return $r('app.string.processAnaerobic');
+    }
+    return $r('app.string.processOther');
+  }
+
+  private isProcessSelected(process: number): boolean {
+    for (let index = 0; index < this.processes.length; index++) {
+      if (this.processes[index] === process) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private toggleProcess(process: number): void {
+    const next: number[] = [];
+    let removed: boolean = false;
+    for (let index = 0; index < this.processes.length; index++) {
+      if (this.processes[index] === process) {
+        removed = true;
+      } else {
+        next.push(this.processes[index]);
+      }
+    }
+    if (!removed) {
+      next.push(process);
+    }
+    this.processes = next;
+  }
+
+  private selectOption(kind: number, value: number): void {
+    if (kind === OPTION_CATEGORY) {
+      this.category = value;
+    } else if (kind === OPTION_COMPOSITION) {
+      this.composition = value;
+    } else if (kind === OPTION_ROAST) {
+      this.roast = value;
+    } else if (kind === OPTION_PROCESS) {
+      this.toggleProcess(value);
+    }
+  }
+
+  private isOptionSelected(kind: number, value: number): boolean {
+    if (kind === OPTION_CATEGORY) {
+      return this.category === value;
+    }
+    if (kind === OPTION_COMPOSITION) {
+      return this.composition === value;
+    }
+    if (kind === OPTION_ROAST) {
+      return this.roast === value;
+    }
+    return this.isProcessSelected(value);
+  }
+
+  private addFlavor(): void {
+    const value: string = this.flavorDraft.trim();
+    if (value.length === 0) {
+      return;
+    }
+    for (let index = 0; index < this.flavors.length; index++) {
+      if (this.flavors[index] === value) {
+        this.flavorDraft = '';
+        return;
+      }
+    }
+    const next: string[] = this.copyStrings(this.flavors);
+    next.push(value);
+    this.flavors = next;
+    this.flavorDraft = '';
+  }
+
+  private removeFlavor(target: string): void {
+    const next: string[] = [];
+    for (let index = 0; index < this.flavors.length; index++) {
+      if (this.flavors[index] !== target) {
+        next.push(this.flavors[index]);
+      }
+    }
+    this.flavors = next;
+  }
+
+  private openDatePicker(): void {
+    const parsed: Date | null = BeanRules.parseDate(this.roastDate);
+    const selected: Date = parsed === null ? new Date() : parsed;
+    this.getUIContext().showDatePickerDialog({
+      start: new Date(2000, 0, 1),
+      end: new Date(),
+      selected: selected,
+      onDateAccept: (value: Date) => {
+        this.roastDate = BeanRules.makeDateKey(value.getFullYear(), value.getMonth() + 1, value.getDate());
+      }
+    });
+  }
+
+  private onFieldChange(field: number, text: string): void {
+    if (field === FIELD_NAME) {
+      this.name = text;
+    } else if (field === FIELD_GRAMS) {
+      this.gramsText = text;
+    } else if (field === FIELD_PRICE) {
+      this.priceText = text;
+    } else if (field === FIELD_ORIGIN) {
+      this.origin = text;
+    } else if (field === FIELD_ESTATE) {
+      this.estate = text;
+    } else if (field === FIELD_VARIETY) {
+      this.variety = text;
+    } else if (field === FIELD_ALTITUDE) {
+      this.altitude = text;
+    } else if (field === FIELD_REMAIN) {
+      this.remainText = text;
+    } else if (field === FIELD_ROASTER) {
+      this.roaster = text;
+    } else if (field === FIELD_BLEND) {
+      this.blendComponents = text;
+    }
+  }
+
+  private dateParts(): number[] {
+    return BeanRules.dateParts(this.roastDate);
+  }
+
+  private async pickImage(): Promise<void> {
+    const beanId: string = this.beanId.length > 0 ? this.beanId : this.draftId;
+    const original: string | null = await BeanImageService.pick(beanId);
+    if (original === null) {
+      this.toast($r('app.string.beanImageNotSelected'));
+      return;
+    }
+    this.imageUri = original;
+    this.cuttingOut = true;
+    const cutout: string | null = await BeanImageService.cutout(original, beanId);
+    this.cuttingOut = false;
+    if (cutout !== null) {
+      this.imageUri = cutout;
+      BeanImageService.remove(original);
+    } else {
+      this.toast($r('app.string.beanImageCutoutFailed'));
+    }
+  }
+
+  private removeImage(): void {
+    this.imageUri = '';
+  }
+
+  private onSave(): void {
+    if (this.cuttingOut) {
+      this.toast($r('app.string.beanImageCuttingWait'));
+      return;
+    }
+    const name: string = this.name.trim();
+    if (name.length === 0) {
+      this.toast($r('app.string.beanNameRequired'));
+      return;
+    }
+    const grams: number = this.gramsValue();
+    if (grams <= 0) {
+      this.toast($r('app.string.beanGramsRequired'));
+      return;
+    }
+    const price: number = this.priceValue();
+    if (price < 0) {
+      this.toast($r('app.string.beanPriceInvalid'));
+      return;
+    }
+    const roastDate: string = this.roastDate.length > 0 ? this.roastDate : BeanRules.todayKey();
+    const previous: Bean | null = this.beanId.length > 0 ? BeanVM.find(this.beanId) : null;
+    const stateChanged: boolean = previous === null || previous.storageEvents.length === 0 ||
+      previous.storageOpened !== this.storageOpened ||
+      previous.storageRefrigerated !== this.storageRefrigerated;
+    const events: StorageEvent[] = this.copyEvents(this.storageEvents);
+    if (stateChanged) {
+      events.push(new StorageEvent(BeanRules.nowStamp(), this.storageOpened, this.storageRefrigerated));
+    }
+    const bean: Bean = new Bean(
+      this.beanId.length > 0 ? this.beanId : this.draftId,
+      name,
+      grams,
+      this.remainValue(),
+      price,
+      this.origin.trim(),
+      this.roast,
+      this.estate.trim(),
+      this.copyNumbers(this.processes),
+      this.variety.trim(),
+      this.altitude.trim(),
+      roastDate,
+      this.copyStrings(this.flavors),
+      this.category,
+      this.composition,
+      this.restDays,
+      this.peakDays,
+      this.imageUri,
+      this.roaster.trim(),
+      this.blendComponents.trim(),
+      this.storageOpened,
+      this.storageRefrigerated,
+      events
+    );
+    BeanVM.upsert(bean);
+    if (this.originalImageUri.length > 0 && this.originalImageUri !== this.imageUri) {
+      BeanImageService.remove(this.originalImageUri);
+    }
+    this.toast($r('app.string.beanSaved'));
+    AppNav.back();
+  }
+
+  @Builder
+  imageCard() {
+    Column({ space: AppTheme.SPACE_SM }) {
+      if (this.imageUri.length > 0) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Image(this.imageUri)
+            .width('100%')
+            .height(180)
+            .objectFit(BeanImageService.isCutout(this.imageUri) ? ImageFit.Contain : ImageFit.Cover)
+            .backgroundColor(BeanImageService.isCutout(this.imageUri) ? AppTheme.ACCENT_SOFT : Color.Transparent)
+            .borderRadius(AppTheme.ROW_RADIUS)
+            .accessibilityText($r('app.string.beanImageSection'))
+          if (BeanImageService.isCutout(this.imageUri)) {
+            Text($r('app.string.beanImageCutoutTag'))
+              .fontSize(AppTheme.FONT_TINY)
+              .fontColor(AppTheme.ACCENT)
+              .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 2, bottom: 2 })
+              .backgroundColor(AppTheme.CARD_BG)
+              .borderRadius(AppTheme.SPACE_SM)
+              .margin(AppTheme.SPACE_SM)
+          }
+        }
+        .width('100%')
+        .height(180)
+
+        if (this.cuttingOut) {
+          Row({ space: AppTheme.SPACE_SM }) {
+            LoadingProgress()
+              .width(AppTheme.ICON_MD)
+              .height(AppTheme.ICON_MD)
+              .color(AppTheme.ACCENT)
+            Text($r('app.string.beanImageCutting'))
+              .fontSize(AppTheme.FONT_CAPTION)
+              .fontColor(AppTheme.TEXT_SECONDARY)
+          }
+          .width('100%')
+        }
+
+        Row({ space: AppTheme.SPACE_LG }) {
+          Text($r('app.string.beanImageChange'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(this.cuttingOut ? AppTheme.TEXT_TERTIARY : AppTheme.ACCENT)
+            .height(AppTheme.MIN_TOUCH)
+            .enabled(!this.cuttingOut)
+            .onClick(() => {
+              this.pickImage();
+            })
+          Text($r('app.string.beanImageRemove'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(this.cuttingOut ? AppTheme.TEXT_TERTIARY : AppTheme.ERROR)
+            .height(AppTheme.MIN_TOUCH)
+            .enabled(!this.cuttingOut)
+            .onClick(() => {
+              this.removeImage();
+            })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+      } else {
+        Column({ space: AppTheme.SPACE_SM }) {
+          SymbolGlyph($r('sys.symbol.camera'))
+            .fontSize(AppTheme.ICON_LG)
+            .fontColor([AppTheme.ACCENT])
+          Text($r('app.string.beanImageUpload'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+          Text($r('app.string.beanImageHint'))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.TEXT_TERTIARY)
+        }
+        .width('100%')
+        .height(140)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+        .borderRadius(AppTheme.ROW_RADIUS)
+        .onClick(() => {
+          this.pickImage();
+        })
+      }
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  sectionTitle(title: Resource) {
+    Text(title)
+      .fontSize(AppTheme.FONT_CAPTION)
+      .fontColor(AppTheme.TEXT_TERTIARY)
+      .width('100%')
+  }
+
+  @Builder
+  fieldLabel(label: Resource) {
+    Text(label)
+      .fontSize(AppTheme.FONT_CAPTION)
+      .fontColor(AppTheme.TEXT_SECONDARY)
+  }
+
+  @Builder
+  optionChip(label: Resource, selected: boolean, kind: number, value: number) {
+    Text(label)
+      .fontSize(AppTheme.FONT_BODY)
+      .fontWeight(selected ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+      .fontColor(selected ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+      .height(AppTheme.CHIP_HEIGHT)
+      .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG })
+      .backgroundColor(selected ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
+      .borderRadius(AppTheme.CHIP_RADIUS)
+      .textAlign(TextAlign.Center)
+      .margin({ right: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
+      .accessibilityText(label)
+      .onClick(() => {
+        this.selectOption(kind, value);
+      })
+  }
+
+  @Builder
+  optionRow(label: Resource, kind: number) {
+    Column({ space: AppTheme.SPACE_XS }) {
+      this.fieldLabel(label)
+      Flex({ wrap: FlexWrap.Wrap }) {
+        if (kind === OPTION_CATEGORY) {
+          ForEach(this.categoryOptions, (value: number) => {
+            this.optionChip(this.categoryLabel(value), this.isOptionSelected(kind, value), kind, value)
+          }, (value: number) => `category-${value}`)
+        } else if (kind === OPTION_COMPOSITION) {
+          ForEach(this.compositionOptions, (value: number) => {
+            this.optionChip(this.compositionLabel(value), this.isOptionSelected(kind, value), kind, value)
+          }, (value: number) => `composition-${value}`)
+        } else if (kind === OPTION_ROAST) {
+          ForEach(this.roastOptions, (value: number) => {
+            this.optionChip(this.roastLabel(value), this.isOptionSelected(kind, value), kind, value)
+          }, (value: number) => `roast-${value}`)
+        } else {
+          ForEach(this.processOptions, (value: number) => {
+            this.optionChip(this.processLabel(value), this.isOptionSelected(kind, value), kind, value)
+          }, (value: number) => `process-${value}`)
+        }
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  textInputField(label: Resource, value: string, placeholder: ResourceStr, field: number, inputType: InputType) {
+    Column({ space: AppTheme.SPACE_XS }) {
+      this.fieldLabel(label)
+      TextInput({ text: value, placeholder: placeholder })
+        .type(inputType)
+        .height(AppTheme.FIELD_HEIGHT)
+        .width('100%')
+        .fontSize(AppTheme.FONT_BODY)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+        .placeholderColor(AppTheme.TEXT_TERTIARY)
+        .caretColor(AppTheme.ACCENT)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+        .borderRadius(AppTheme.SPACE_MD)
+        .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
+        .onChange((text: string) => {
+          this.onFieldChange(field, text);
+        })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  basicsCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      this.textInputField($r('app.string.beanNameLabel'), this.name,
+        $r('app.string.beanNameHint'), FIELD_NAME, InputType.Normal)
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.optionRow($r('app.string.beanCategoryLabel'), OPTION_CATEGORY)
+        }
+        .layoutWeight(1)
+        Column() {
+          this.optionRow($r('app.string.beanCompositionLabel'), OPTION_COMPOSITION)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  specCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.textInputField($r('app.string.beanGramsLabel'), this.gramsText, $r('app.string.beanGramsHint'),
+            FIELD_GRAMS, InputType.Number)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanRemainLabel'), this.remainText,
+            $r('app.string.beanRemainHint'), FIELD_REMAIN, InputType.Number)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanPriceLabel'), this.priceText, $r('app.string.beanPriceHint'),
+            FIELD_PRICE, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Bottom)
+
+      Divider().color(AppTheme.DIVIDER)
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanPricePerGramLabel'))
+          .fontSize(AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .layoutWeight(1)
+        Text(this.perGramText())
+          .fontSize(AppTheme.FONT_HEADING)
+          .fontWeight(AppTheme.WEIGHT_BOLD)
+          .fontColor(AppTheme.ACCENT)
+        Text($r('app.string.beanPerGramUnit'))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+          .padding({ bottom: 2 })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Bottom)
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  originCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.textInputField($r('app.string.beanOriginLabel'), this.origin,
+            $r('app.string.beanOriginHint'), FIELD_ORIGIN, InputType.Normal)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanEstateLabel'), this.estate,
+            $r('app.string.beanEstateHint'), FIELD_ESTATE, InputType.Normal)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.textInputField($r('app.string.beanVarietyLabel'), this.variety,
+            $r('app.string.beanVarietyHint'), FIELD_VARIETY, InputType.Normal)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanAltitudeLabel'), this.altitude,
+            $r('app.string.beanAltitudeHint'), FIELD_ALTITUDE, InputType.Number)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+
+      this.textInputField($r('app.string.roasterLabel'), this.roaster,
+        $r('app.string.roasterHint'), FIELD_ROASTER, InputType.Normal)
+
+      this.textInputField($r('app.string.blendComponentsLabel'), this.blendComponents,
+        $r('app.string.blendComponentsHint'), FIELD_BLEND, InputType.Normal)
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  storageChip(label: Resource, selected: boolean, kind: number, value: number) {
+    Text(label)
+      .fontSize(AppTheme.FONT_BODY)
+      .fontWeight(selected ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+      .fontColor(selected ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+      .height(AppTheme.CHIP_HEIGHT)
+      .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG })
+      .backgroundColor(selected ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
+      .borderRadius(AppTheme.CHIP_RADIUS)
+      .textAlign(TextAlign.Center)
+      .onClick(() => {
+        if (kind === 0) {
+          this.storageOpened = value === 1;
+        } else {
+          this.storageRefrigerated = value === 1;
+        }
+      })
+  }
+
+  @Builder
+  storageCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanStorageOpenedLabel'))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .layoutWeight(1)
+        this.storageChip($r('app.string.beanStorageUnopened'), !this.storageOpened, 0, 0)
+        this.storageChip($r('app.string.beanStorageOpened'), this.storageOpened, 0, 1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanStorageRefrigeratedLabel'))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .layoutWeight(1)
+        this.storageChip($r('app.string.beanStorageUnrefrigerated'), !this.storageRefrigerated, 1, 0)
+        this.storageChip($r('app.string.beanStorageRefrigerated'), this.storageRefrigerated, 1, 1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Text($r('app.string.beanStorageHint'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+        .width('100%')
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  processCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      this.optionRow($r('app.string.beanProcessLabel'), OPTION_PROCESS)
+      this.optionRow($r('app.string.beanRoastLabel'), OPTION_ROAST)
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  timelineCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanRoastDateLabel'))
+          .fontSize(AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .layoutWeight(1)
+        Text($r('app.string.beanDateDisplay', this.dateParts()[0], this.dateParts()[1],
+          this.dateParts()[2]))
+          .fontSize(AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+        SymbolGlyph($r('sys.symbol.calendar'))
+          .fontSize(AppTheme.ICON_SM)
+          .fontColor([AppTheme.TEXT_SECONDARY])
+      }
+      .width('100%')
+      .height(AppTheme.SETTING_ROW_HEIGHT)
+      .accessibilityText($r('app.string.beanRoastDateLabel'))
+      .onClick(() => {
+        this.openDatePicker();
+      })
+
+      Divider().color(AppTheme.DIVIDER)
+
+      Text($r('app.string.beanStageAutoHint'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+        .width('100%')
+
+      Column({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanStageBarTitle'))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .width('100%')
+        BeanStageBar({
+          roastDate: this.roastDate,
+          restDays: this.restDays,
+          peakDays: this.peakDays,
+          opened: this.storageOpened,
+          refrigerated: this.storageRefrigerated,
+          showSegmentLabels: true,
+          showStageName: true
+        })
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  flavorCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      if (this.flavors.length > 0) {
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(this.flavors, (flavor: string, index: number) => {
+            Row({ space: AppTheme.SPACE_XS }) {
+              Text(flavor)
+                .fontSize(AppTheme.FONT_CAPTION)
+                .fontColor(AppTheme.ACCENT)
+              SymbolGlyph($r('sys.symbol.xmark'))
+                .fontSize(AppTheme.FONT_TINY)
+                .fontColor([AppTheme.ACCENT])
+            }
+            .height(AppTheme.SPACE_XL + AppTheme.SPACE_XS)
+            .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_SM })
+            .backgroundColor(AppTheme.ACCENT_SOFT)
+            .borderRadius(AppTheme.CHIP_RADIUS)
+            .margin({ right: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
+            .accessibilityText($r('app.string.beanFlavorRemove', flavor))
+            .onClick(() => {
+              this.removeFlavor(flavor);
+            })
+          }, (flavor: string, index: number) => `${flavor}-${index}`)
+        }
+        .width('100%')
+      }
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        TextInput({ text: this.flavorDraft, placeholder: $r('app.string.beanFlavorHint') })
+          .height(AppTheme.FIELD_HEIGHT)
+          .layoutWeight(1)
+          .fontSize(AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .placeholderColor(AppTheme.TEXT_TERTIARY)
+          .caretColor(AppTheme.ACCENT)
+          .backgroundColor(AppTheme.GAUGE_TRACK)
+          .borderRadius(AppTheme.SPACE_MD)
+          .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
+          .onChange((text: string) => {
+            this.flavorDraft = text;
+          })
+          .onSubmit(() => {
+            this.addFlavor();
+          })
+
+        Stack() {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(AppTheme.ICON_MD)
+            .fontColor([AppTheme.ON_ACCENT])
+        }
+        .width(AppTheme.FIELD_HEIGHT)
+        .height(AppTheme.FIELD_HEIGHT)
+        .borderRadius(AppTheme.FIELD_HEIGHT / 2)
+        .backgroundColor(AppTheme.ACCENT)
+        .accessibilityText($r('app.string.beanFlavorHint'))
+        .onClick(() => {
+          this.addFlavor();
+        })
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  private titleBarOptions(): Record<string, Object> {
+    return immersiveTitleBar(this.pageTitle(), [
+      titleBarAction($r('app.string.saveTitle'), $r('sys.symbol.checkmark'), () => {
+        this.onSave();
+      })
+    ]);
+  }
+
+  build() {
+    HdsNavDestination() {
+      Scroll() {
+        Column({ space: AppTheme.SPACE_MD }) {
+          this.sectionTitle($r('app.string.beanImageSection'))
+          this.imageCard()
+          this.sectionTitle($r('app.string.beanSectionBasic'))
+          this.basicsCard()
+          this.sectionTitle($r('app.string.beanStorageSection'))
+          this.storageCard()
+          this.sectionTitle($r('app.string.beanSectionSpec'))
+          this.specCard()
+          this.sectionTitle($r('app.string.beanSectionOrigin'))
+          this.originCard()
+          this.sectionTitle($r('app.string.beanSectionProcess'))
+          this.processCard()
+          this.sectionTitle($r('app.string.beanSectionTimeline'))
+          this.timelineCard()
+          this.sectionTitle($r('app.string.beanFlavorLabel'))
+          this.flavorCard()
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({
+          left: AppTheme.PAGE_PADDING,
+          right: AppTheme.PAGE_PADDING,
+          top: AppTheme.TITLE_BAR_CONTENT_INSET,
+          bottom: AppTheme.SPACE_XL
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .align(Alignment.TopStart)
+      .backgroundColor(AppTheme.BG)
+    }
+    .titleBar(this.titleBarOptions())
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
+    .backgroundColor(AppTheme.BG)
+  }
+}

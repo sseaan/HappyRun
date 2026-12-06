@@ -1,0 +1,1011 @@
+import { AppNav, AppRoutes } from '../common/AppRoutes';
+import { AppTheme, alphaColor } from '../common/AppTheme';
+import { Bean, BeanRules, BeanStage, RoastLevel } from '../domain/bean';
+import { BeanVM } from '../viewmodels/BeanVM';
+import { BeanImageService } from '../services/bean-image';
+
+const VIEW_STACK: number = 0;
+const VIEW_SHELF: number = 1;
+
+const SORT_RECENT: number = 0;
+const SORT_ROAST_DATE: number = 1;
+const SORT_REMAINING: number = 2;
+
+const FILTER_OPENED: number = 0;
+const FILTER_COMPOSITION: number = 1;
+const FILTER_ROAST: number = 2;
+
+/** 堆叠卡片的位移动画承载层：@Prop 变化会重新布局，配合 animateTo 产生展开动画。 */
+@Component
+struct StackOffsetCard {
+  @Prop offsetY: number = 0;
+  @BuilderParam content: () => void = this.emptyContent;
+
+  @Builder
+  emptyContent() {
+  }
+
+  build() {
+    Column() {
+      this.content()
+    }
+    .width('100%')
+    .offset({ y: this.offsetY })
+    .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseOut }))
+  }
+}
+
+/**
+ * 豆仓首页（与设备列表同级的根页面）。
+ *
+ * 两种视图：
+ * - 堆叠（默认）：按货架顺序叠放的彩色豆袋卡片，露出每包的头行，最下方完整展示；
+ * - 书架：三列豆袋 + 货架横线，适合快速浏览。
+ * 顶部为视图切换、排序与三组筛选；不再放新鲜度统计卡。
+ */
+@Component
+export struct BeanCellarPage {
+  @StorageProp('beanData') @Watch('syncBeans') beanData: string = '';
+  @StorageProp('beanRevision') @Watch('onBeanRevision') beanRevision: number = 0;
+  @StorageProp('safeAreaTopPx') safeAreaTopPx: number = 0;
+  @State private viewMode: number = VIEW_SHELF;
+  @State private sortMode: number = SORT_RECENT;
+  @State private filterOpened: number = 0;
+  @State private filterComposition: number = 0;
+  @State private filterRoast: number = 0;
+  @State private beans: Bean[] = [];
+  @State private allBeans: Bean[] = [];
+  @State private pageEpoch: boolean = false;
+  @State private stackExpanded: boolean = false;
+  @State private stackAnimating: boolean = false;
+  private allowStackExpand: boolean = false;
+  private pageScroller: Scroller = new Scroller();
+
+  aboutToAppear(): void {
+    this.syncBeans();
+  }
+
+  onBeanRevision(): void {
+    this.syncBeans();
+    this.pageEpoch = !this.pageEpoch;
+  }
+
+  syncBeans(): void {
+    this.allBeans = BeanVM.beans();
+    this.applyFilters();
+  }
+
+  private matches(bean: Bean): boolean {
+    if (this.filterOpened === 1 && !bean.storageOpened) {
+      return false;
+    }
+    if (this.filterOpened === 2 && bean.storageOpened) {
+      return false;
+    }
+    if (this.filterComposition === 1 && bean.composition !== 0) {
+      return false;
+    }
+    if (this.filterComposition === 2 && bean.composition !== 1) {
+      return false;
+    }
+    if (this.filterRoast > 0 && bean.roast !== this.filterRoast - 1) {
+      return false;
+    }
+    return true;
+  }
+
+  private applyFilters(): void {
+    const result: Bean[] = [];
+    for (let index = 0; index < this.allBeans.length; index++) {
+      if (this.matches(this.allBeans[index])) {
+        result.push(this.allBeans[index]);
+      }
+    }
+    result.sort((a: Bean, b: Bean) => {
+      if (this.sortMode === SORT_ROAST_DATE) {
+        return b.roastDate.localeCompare(a.roastDate);
+      }
+      if (this.sortMode === SORT_REMAINING) {
+        return BeanRules.remainOf(b) - BeanRules.remainOf(a);
+      }
+      const left: number = Number(a.id);
+      const right: number = Number(b.id);
+      if (!Number.isNaN(left) && !Number.isNaN(right)) {
+        return right - left;
+      }
+      return b.id.localeCompare(a.id);
+    });
+    this.beans = result;
+  }
+
+  private selectView(mode: number): void {
+    this.viewMode = mode;
+    // 切换视图时回到顶部并强制叠放态，避免沿用上一视图的滚动位置误触发展开。
+    this.stackExpanded = false;
+    this.stackAnimating = false;
+    this.allowStackExpand = false;
+    this.pageScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false });
+  }
+
+  private stackStep(): number {
+    return this.stackExpanded
+      ? AppTheme.BEAN_CARD_HEIGHT + AppTheme.SPACE_MD
+      : AppTheme.BEAN_CARD_STEP;
+  }
+
+  private stackHeight(): number {
+    return AppTheme.BEAN_CARD_HEIGHT + (this.beans.length - 1) * this.stackStep();
+  }
+
+  private setStackExpanded(expanded: boolean): void {
+    this.stackAnimating = true;
+    this.getUIContext().animateTo({
+      duration: 320,
+      curve: Curve.EaseOut,
+      onFinish: () => {
+        this.stackAnimating = false;
+      }
+    }, () => {
+      this.stackExpanded = expanded;
+    });
+  }
+
+  private onPageScrollStop(): void {
+    if (this.viewMode !== VIEW_STACK || !this.allowStackExpand) {
+      return;
+    }
+    const offset: number = this.pageScroller.currentOffset().yOffset;
+    if (!this.stackExpanded && offset > 12) {
+      this.setStackExpanded(true);
+    } else if (this.stackExpanded && offset <= 2) {
+      this.setStackExpanded(false);
+    }
+    this.allowStackExpand = false;
+  }
+
+  private selectSort(mode: number): void {
+    this.sortMode = mode;
+    this.applyFilters();
+  }
+
+  private selectFilter(kind: number, value: number): void {
+    if (kind === FILTER_OPENED) {
+      this.filterOpened = value;
+    } else if (kind === FILTER_COMPOSITION) {
+      this.filterComposition = value;
+    } else {
+      this.filterRoast = value;
+    }
+    this.applyFilters();
+  }
+
+  private clearFilters(): void {
+    this.filterOpened = 0;
+    this.filterComposition = 0;
+    this.filterRoast = 0;
+    this.applyFilters();
+  }
+
+  private readyCount(): number {
+    const now: Date = new Date();
+    let count: number = 0;
+    for (let index = 0; index < this.allBeans.length; index++) {
+      if (BeanRules.effectiveStageOf(this.allBeans[index], now) === BeanStage.PEAK) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private sortLabel(): Resource {
+    if (this.sortMode === SORT_ROAST_DATE) {
+      return $r('app.string.sortRoastDate');
+    }
+    if (this.sortMode === SORT_REMAINING) {
+      return $r('app.string.sortRemaining');
+    }
+    return $r('app.string.sortRecent');
+  }
+
+  private filterLabel(kind: number): ResourceStr {
+    if (kind === FILTER_OPENED) {
+      if (this.filterOpened === 1) {
+        return $r('app.string.beanStorageOpened');
+      }
+      if (this.filterOpened === 2) {
+        return $r('app.string.beanStorageUnopened');
+      }
+      return $r('app.string.filterOpenedLabel');
+    }
+    if (kind === FILTER_COMPOSITION) {
+      if (this.filterComposition === 1) {
+        return $r('app.string.compositionSoe');
+      }
+      if (this.filterComposition === 2) {
+        return $r('app.string.compositionBlend');
+      }
+      return $r('app.string.filterCompositionLabel');
+    }
+    if (this.filterRoast === 0) {
+      return $r('app.string.filterRoastLabel');
+    }
+    return this.roastLabel(this.filterRoast - 1);
+  }
+
+  private filterMenu(kind: number): MenuElement[] {
+    if (kind === FILTER_OPENED) {
+      return [
+        {
+          value: $r('app.string.beanFilterAll'),
+          action: () => {
+            this.selectFilter(kind, 0);
+          }
+        },
+        {
+          value: $r('app.string.beanStorageOpened'),
+          action: () => {
+            this.selectFilter(kind, 1);
+          }
+        },
+        {
+          value: $r('app.string.beanStorageUnopened'),
+          action: () => {
+            this.selectFilter(kind, 2);
+          }
+        }
+      ];
+    }
+    if (kind === FILTER_COMPOSITION) {
+      return [
+        {
+          value: $r('app.string.beanFilterAll'),
+          action: () => {
+            this.selectFilter(kind, 0);
+          }
+        },
+        {
+          value: $r('app.string.compositionSoe'),
+          action: () => {
+            this.selectFilter(kind, 1);
+          }
+        },
+        {
+          value: $r('app.string.compositionBlend'),
+          action: () => {
+            this.selectFilter(kind, 2);
+          }
+        }
+      ];
+    }
+    const items: MenuElement[] = [
+      {
+        value: $r('app.string.beanFilterAll'),
+        action: () => {
+          this.selectFilter(kind, 0);
+        }
+      }
+    ];
+    for (let value = 0; value < 5; value++) {
+      items.push({
+        value: this.roastLabel(value),
+        action: () => {
+          this.selectFilter(kind, value + 1);
+        }
+      });
+    }
+    return items;
+  }
+
+  private sortMenu(): MenuElement[] {
+    return [
+      {
+        value: $r('app.string.sortRecent'),
+        action: () => {
+          this.selectSort(SORT_RECENT);
+        }
+      },
+      {
+        value: $r('app.string.sortRoastDate'),
+        action: () => {
+          this.selectSort(SORT_ROAST_DATE);
+        }
+      },
+      {
+        value: $r('app.string.sortRemaining'),
+        action: () => {
+          this.selectSort(SORT_REMAINING);
+        }
+      }
+    ];
+  }
+
+  private topInset(): number {
+    if (this.safeAreaTopPx <= 0) {
+      return AppTheme.SPACE_LG;
+    }
+    return this.getUIContext().px2vp(this.safeAreaTopPx) + AppTheme.SPACE_LG;
+  }
+
+  private toast(message: Resource): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message });
+    } catch (error) {
+      // Toast 属于可选反馈。
+    }
+  }
+
+  private addBean(): void {
+    AppNav.push(AppRoutes.BEAN_EDIT, '');
+  }
+
+  private openBean(bean: Bean): void {
+    AppNav.push(AppRoutes.BEAN_DETAIL, bean.id);
+  }
+
+  private confirmDelete(bean: Bean): void {
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.beanDeleteTip'),
+      message: bean.name,
+      autoCancel: true,
+      primaryButton: {
+        value: $r('app.string.cancelTitle'),
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: $r('app.string.deleteTitle'),
+        fontColor: AppTheme.ERROR,
+        action: () => {
+          if (BeanVM.remove(bean.id)) {
+            this.toast($r('app.string.beanDeleted'));
+          }
+        }
+      }
+    });
+  }
+
+  private roastLabel(roast: number): Resource {
+    if (roast === RoastLevel.ULTRA_LIGHT) {
+      return $r('app.string.roastUltraLight');
+    }
+    if (roast === RoastLevel.LIGHT) {
+      return $r('app.string.roastLight');
+    }
+    if (roast === RoastLevel.MEDIUM_DARK) {
+      return $r('app.string.roastMediumDark');
+    }
+    if (roast === RoastLevel.DARK) {
+      return $r('app.string.roastDark');
+    }
+    return $r('app.string.roastMedium');
+  }
+
+  private compositionLabel(composition: number): Resource {
+    return composition === 0 ? $r('app.string.compositionSoe') : $r('app.string.compositionBlend');
+  }
+
+  private paletteColor(index: number): string {
+    return AppTheme.BEAN_PALETTE[index % AppTheme.BEAN_PALETTE.length];
+  }
+
+  private effectiveStage(bean: Bean): number {
+    return BeanRules.effectiveStageOf(bean, new Date());
+  }
+
+  private stageLabel(bean: Bean): Resource {
+    if (bean.storageRefrigerated) {
+      return $r('app.string.beanStageFrozen');
+    }
+    const stage: number = this.effectiveStage(bean);
+    if (stage === BeanStage.RESTING) {
+      return $r('app.string.beanStageRestingPeriod');
+    }
+    if (stage === BeanStage.PEAK) {
+      return $r('app.string.beanStageFlavorPeriod');
+    }
+    return $r('app.string.beanStageDeclinePeriod');
+  }
+
+  private stageIcon(bean: Bean): Resource {
+    if (bean.storageRefrigerated) {
+      return $r('sys.symbol.snowflake');
+    }
+    const stage: number = this.effectiveStage(bean);
+    if (stage === BeanStage.RESTING) {
+      return $r('sys.symbol.hourglass');
+    }
+    if (stage === BeanStage.PEAK) {
+      return $r('sys.symbol.cup_fill');
+    }
+    return $r('sys.symbol.leaf');
+  }
+
+  private maturationDetail(bean: Bean): Resource {
+    if (bean.storageRefrigerated) {
+      return $r('app.string.beanMaturationPaused');
+    }
+    const now: Date = new Date();
+    const stage: number = this.effectiveStage(bean);
+    if (stage === BeanStage.RESTING) {
+      return $r('app.string.beanRestApprox',
+        Math.max(0, Math.ceil(BeanRules.effectiveDaysToRestEnd(bean, now))));
+    }
+    if (stage === BeanStage.PEAK) {
+      return $r('app.string.beanPeakApprox',
+        Math.max(0, Math.ceil(BeanRules.effectiveDaysToPeakEnd(bean, now))));
+    }
+    return $r('app.string.beanDeclineApprox',
+      Math.max(0, Math.ceil(0 - BeanRules.effectiveDaysToPeakEnd(bean, now))));
+  }
+
+  private effectiveDayText(bean: Bean): string {
+    const days: number = BeanRules.effectiveAgeDays(bean, new Date());
+    return Number.isInteger(days) ? days.toString() : days.toFixed(1);
+  }
+
+  private gramsText(value: number): string {
+    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+  }
+
+  @Builder
+  header() {
+    Column({ space: AppTheme.SPACE_SM }) {
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanCellarTitle'))
+          .fontSize(AppTheme.FONT_DISPLAY)
+          .fontWeight(AppTheme.WEIGHT_BOLD)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .layoutWeight(1)
+
+        Row({ space: AppTheme.SPACE_SM }) {
+          Row() {
+            this.viewButton(VIEW_SHELF, $r('app.string.beanViewShelf'), $r('sys.symbol.bookshelf'))
+            this.viewButton(VIEW_STACK, $r('app.string.beanViewStack'), $r('sys.symbol.rectangle_stack'))
+          }
+          .padding(3)
+          .backgroundColor(AppTheme.CARD_BG)
+          .borderRadius(24)
+
+          Stack() {
+            SymbolGlyph($r('sys.symbol.layout_up_down'))
+              .fontSize(AppTheme.ICON_MD)
+              .fontColor([AppTheme.TEXT_PRIMARY])
+          }
+          .width(AppTheme.RECOMMENDED_TOUCH)
+          .height(AppTheme.RECOMMENDED_TOUCH)
+          .borderRadius(AppTheme.RECOMMENDED_TOUCH / 2)
+          .backgroundColor(AppTheme.CARD_BG)
+          .accessibilityText($r('app.string.sortTitle'))
+          .bindMenu(this.sortMenu())
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: AppTheme.SPACE_XS }) {
+        Text($r('app.string.beanShelfCount', this.allBeans.length))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+        Text('·')
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+        Text($r('app.string.beanReadyCount', this.readyCount()))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+        Text('·')
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+        Text(this.sortLabel())
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        this.filterPill(FILTER_OPENED, $r('sys.symbol.archivebox'))
+        this.filterPill(FILTER_COMPOSITION, $r('sys.symbol.nosign'))
+        this.filterPill(FILTER_ROAST, $r('sys.symbol.flame'))
+      }
+      .width('100%')
+      .margin({ top: AppTheme.SPACE_XS })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  viewButton(mode: number, label: Resource, icon: Resource) {
+    Stack() {
+      SymbolGlyph(icon)
+        .fontSize(AppTheme.ICON_MD)
+        .fontColor([this.viewMode === mode ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY])
+    }
+    .width(AppTheme.MIN_TOUCH)
+    .height(AppTheme.MIN_TOUCH)
+    .borderRadius(AppTheme.MIN_TOUCH / 2)
+    .backgroundColor(this.viewMode === mode ? AppTheme.ACCENT : Color.Transparent)
+    .accessibilityText(label)
+    .onClick(() => {
+      this.selectView(mode);
+    })
+  }
+
+  @Builder
+  filterPill(kind: number, icon: Resource) {
+    Row({ space: AppTheme.SPACE_XS }) {
+      SymbolGlyph(icon)
+        .fontSize(AppTheme.ICON_SM)
+        .fontColor([AppTheme.TEXT_SECONDARY])
+      Text(this.filterLabel(kind))
+        .fontSize(AppTheme.FONT_CAPTION)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor([AppTheme.TEXT_TERTIARY])
+    }
+    .layoutWeight(1)
+    .height(AppTheme.FIELD_HEIGHT)
+    .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_SM })
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CHIP_RADIUS)
+    .bindMenu(this.filterMenu(kind))
+  }
+
+  @Builder
+  stagePill(bean: Bean) {
+    Row({ space: AppTheme.SPACE_XS }) {
+      SymbolGlyph(this.stageIcon(bean))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor([AppTheme.ON_BEAN_CARD])
+      Text(this.stageLabel(bean))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.ON_BEAN_CARD)
+    }
+    .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 3, bottom: 3 })
+    .backgroundColor(alphaColor('#000000', 0.24))
+    .borderRadius(AppTheme.SPACE_SM)
+  }
+
+  @Builder
+  dayRing(bean: Bean) {
+    Stack() {
+      Progress({
+        value: BeanRules.effectiveAgeDays(bean, new Date()),
+        total: Math.max(1, bean.restDays + Math.max(1, bean.peakDays) + BeanRules.DECLINE_DAYS),
+        type: ProgressType.Ring
+      })
+        .width(62)
+        .height(62)
+        .color(AppTheme.ON_BEAN_CARD)
+        .backgroundColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.24))
+        .style({ strokeWidth: 4 })
+      Text(this.effectiveDayText(bean))
+        .fontSize(AppTheme.FONT_TITLE)
+        .fontWeight(AppTheme.WEIGHT_MEDIUM)
+        .fontColor(AppTheme.ON_BEAN_CARD)
+    }
+    .width(62)
+    .height(62)
+  }
+
+  @Builder
+  storageLine(bean: Bean) {
+    Row({ space: AppTheme.SPACE_XS }) {
+      Text(bean.storageOpened ? $r('app.string.beanStorageOpened') : $r('app.string.beanStorageUnopened'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.78))
+      Text('·')
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.6))
+      Text(bean.storageRefrigerated ? $r('app.string.beanFrozen') : $r('app.string.beanRoomTemp'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.78))
+      Text('·')
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.6))
+      Text($r('app.string.beanRemainInline', this.gramsText(BeanRules.remainOf(bean))))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.78))
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  stackBag(bean: Bean) {
+    if (bean.imageUri.length > 0) {
+      Image(bean.imageUri)
+        .width(104)
+        .height(130)
+        .objectFit(BeanImageService.isCutout(bean.imageUri) ? ImageFit.Contain : ImageFit.Cover)
+        .borderRadius(BeanImageService.isCutout(bean.imageUri) ? 0 : AppTheme.SPACE_MD)
+    } else {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.bag'))
+          .fontSize(AppTheme.FONT_DISPLAY)
+          .fontColor([alphaColor(AppTheme.ON_BEAN_CARD, 0.85)])
+      }
+      .width(104)
+      .height(116)
+      .backgroundColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.12))
+      .borderRadius(AppTheme.SPACE_MD)
+    }
+  }
+
+  @Builder
+  stackCard(bean: Bean, index: number) {
+    Column({ space: AppTheme.SPACE_XS }) {
+      Row() {
+        Text(bean.roaster.length > 0 ? bean.roaster : '—')
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.8))
+          .maxLines(1)
+          .layoutWeight(1)
+        this.stagePill(bean)
+      }
+      .width('100%')
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        Column({ space: AppTheme.SPACE_XS }) {
+          Text(bean.name)
+            .fontSize(AppTheme.FONT_HEADING)
+            .fontWeight(AppTheme.WEIGHT_BOLD)
+            .fontColor(AppTheme.ON_BEAN_CARD)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+          Row({ space: AppTheme.SPACE_XS }) {
+            Text(this.compositionLabel(bean.composition))
+              .fontSize(AppTheme.FONT_TINY)
+              .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.8))
+            Text('·')
+              .fontSize(AppTheme.FONT_TINY)
+              .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.6))
+            Text(this.roastLabel(bean.roast))
+              .fontSize(AppTheme.FONT_TINY)
+              .fontColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.8))
+          }
+
+          Blank()
+
+          Row({ space: AppTheme.SPACE_MD }) {
+            this.dayRing(bean)
+            Column({ space: 2 }) {
+              Text(this.maturationDetail(bean))
+                .fontSize(AppTheme.FONT_CAPTION)
+                .fontColor(AppTheme.ON_BEAN_CARD)
+                .maxLines(1)
+              this.storageLine(bean)
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        this.stackBag(bean)
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .alignItems(VerticalAlign.Top)
+    }
+    .width('100%')
+    .height(AppTheme.BEAN_CARD_HEIGHT)
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(this.paletteColor(index))
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .shadow({ radius: 12, color: alphaColor('#000000', 0.16), offsetY: 4 })
+    .offset({ y: index * AppTheme.BEAN_CARD_STEP })
+    .accessibilityText(bean.name)
+    .gesture(LongPressGesture().onAction(() => {
+      this.confirmDelete(bean);
+    }))
+    .onClick(() => {
+      this.openBean(bean);
+    })
+  }
+
+  @Builder
+  stackView() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      ForEach(this.beans, (bean: Bean, index: number) => {
+        StackOffsetCard({ offsetY: index * this.stackStep() }) {
+          this.stackCard(bean, index)
+        }
+      }, (bean: Bean) => bean.id)
+    }
+    .width('100%')
+    .height(this.stackHeight())
+  }
+
+  @Builder
+  shelfBag(bean: Bean, index: number) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (bean.imageUri.length > 0) {
+        Image(bean.imageUri)
+          .width('100%')
+          .height('100%')
+          .objectFit(BeanImageService.isCutout(bean.imageUri) ? ImageFit.Contain : ImageFit.Cover)
+      } else {
+        // 默认豆袋：色块 + 白色标签，给书架视图一点实体质感。
+        Column() {
+          Row()
+            .width('100%')
+            .height(14)
+            .backgroundColor(alphaColor(AppTheme.ON_BEAN_CARD, 0.18))
+          Column({ space: 3 }) {
+            Text(bean.name)
+              .fontSize(AppTheme.FONT_TINY)
+              .fontWeight(AppTheme.WEIGHT_MEDIUM)
+              .fontColor(AppTheme.TEXT_PRIMARY)
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .textAlign(TextAlign.Center)
+            Text(this.roastLabel(bean.roast))
+              .fontSize(AppTheme.FONT_TINY)
+              .fontColor(AppTheme.TEXT_TERTIARY)
+          }
+          .width('84%')
+          .padding({ left: 6, right: 6, top: 6, bottom: 6 })
+          .backgroundColor(alphaColor('#FFFFFF', 0.94))
+          .borderRadius(6)
+          .margin({ top: 10 })
+        }
+        .width('100%')
+        .height('100%')
+        .padding(6)
+        .backgroundColor(this.paletteColor(index))
+        .borderRadius(AppTheme.SPACE_MD)
+      }
+    }
+    .width('100%')
+    .height(140)
+    .backgroundColor(bean.imageUri.length > 0 && !BeanImageService.isCutout(bean.imageUri)
+      ? Color.Transparent : AppTheme.ACCENT_SOFT)
+    .borderRadius(AppTheme.SPACE_MD)
+    .shadow({ radius: 8, color: alphaColor('#000000', 0.10), offsetY: 3 })
+  }
+
+  @Builder
+  shelfItem(bean: Bean, index: number) {
+    Column({ space: AppTheme.SPACE_XS }) {
+      this.shelfBag(bean, index)
+
+      Stack({ alignContent: Alignment.Bottom }) {
+        Row()
+          .width('100%')
+          .height(5)
+          .borderRadius(3)
+          .backgroundColor(AppTheme.CARD_BG)
+        Row()
+          .width('100%')
+          .height(2)
+          .backgroundColor(alphaColor(AppTheme.ACCENT, 0.10))
+          .borderRadius(1)
+      }
+      .width('100%')
+      .height(6)
+      .shadow({ radius: 5, color: alphaColor('#000000', 0.14), offsetY: 3 })
+
+      Row({ space: AppTheme.SPACE_XS }) {
+        Row()
+          .width(6)
+          .height(6)
+          .borderRadius(3)
+          .backgroundColor(this.paletteColor(index))
+        Text(bean.name)
+          .fontSize(AppTheme.FONT_BODY)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+
+      Row({ space: 2 }) {
+        Text(this.stageLabel(bean))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+        Text('·')
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+        Text(this.gramsText(BeanRules.remainOf(bean)))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+        Text($r('app.string.beanGramUnit'))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .accessibilityText(bean.name)
+    .gesture(LongPressGesture().onAction(() => {
+      this.confirmDelete(bean);
+    }))
+    .onClick(() => {
+      this.openBean(bean);
+    })
+  }
+
+  @Builder
+  shelfView() {
+    Column() {
+      Grid() {
+        ForEach(this.beans, (bean: Bean, index: number) => {
+          GridItem() {
+            this.shelfItem(bean, index)
+          }
+        }, (bean: Bean) => bean.id)
+      }
+      .columnsTemplate('1fr 1fr 1fr')
+      .columnsGap(AppTheme.SPACE_SM)
+      .rowsGap(AppTheme.SPACE_MD)
+      .width('100%')
+      .height(Math.ceil(this.beans.length / 3) * 206 + (Math.ceil(this.beans.length / 3) - 1) * AppTheme.SPACE_MD)
+    }
+    .width('100%')
+    .padding(AppTheme.SPACE_MD)
+    .backgroundColor(alphaColor(AppTheme.ACCENT, 0.045))
+    .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  emptyCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.bag'))
+          .fontSize(AppTheme.EMPTY_ART_ICON)
+          .fontColor([AppTheme.ACCENT])
+      }
+      .width(AppTheme.CONNECT_ART_SIZE)
+      .height(AppTheme.CONNECT_ART_SIZE)
+      .borderRadius(AppTheme.CONNECT_ART_SIZE / 2)
+      .backgroundColor(AppTheme.ACCENT_SOFT)
+
+      Text($r('app.string.beanAddAction'))
+        .fontSize(AppTheme.FONT_TITLE)
+        .fontWeight(AppTheme.WEIGHT_MEDIUM)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+
+      Text($r('app.string.beanEmptyHint'))
+        .fontSize(AppTheme.FONT_CAPTION)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+        .textAlign(TextAlign.Center)
+    }
+    .width('100%')
+    .padding({ top: AppTheme.SPACE_XL, bottom: AppTheme.SPACE_XL })
+    .border({
+      width: 1,
+      color: AppTheme.DIVIDER,
+      style: BorderStyle.Dashed
+    })
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .accessibilityText($r('app.string.beanAddAction'))
+    .onClick(() => {
+      this.addBean();
+    })
+  }
+
+  @Builder
+  pageContent() {
+    Scroll(this.pageScroller) {
+      Column({ space: AppTheme.SPACE_MD }) {
+        this.header()
+
+        if (this.allBeans.length === 0) {
+          this.emptyCard()
+        } else if (this.beans.length === 0) {
+          Column({ space: AppTheme.SPACE_MD }) {
+            Text($r('app.string.beanNoMatch'))
+              .fontSize(AppTheme.FONT_BODY)
+              .fontColor(AppTheme.TEXT_SECONDARY)
+            Text($r('app.string.beanClearFilters'))
+              .fontSize(AppTheme.FONT_BODY)
+              .fontColor(AppTheme.ACCENT)
+              .onClick(() => {
+                this.clearFilters();
+              })
+          }
+          .width('100%')
+          .padding(AppTheme.SPACE_XL)
+          .backgroundColor(AppTheme.CARD_BG)
+          .borderRadius(AppTheme.CARD_RADIUS)
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          if (this.viewMode === VIEW_STACK) {
+            this.stackView()
+            if (!this.stackExpanded) {
+              Row({ space: AppTheme.SPACE_XS }) {
+                SymbolGlyph($r('sys.symbol.chevron_up'))
+                  .fontSize(AppTheme.FONT_TINY)
+                  .fontColor([AppTheme.TEXT_TERTIARY])
+                Text($r('app.string.beanStackExpandHint'))
+                  .fontSize(AppTheme.FONT_TINY)
+                  .fontColor(AppTheme.TEXT_TERTIARY)
+              }
+              .width('100%')
+              .height(AppTheme.MIN_TOUCH)
+              .justifyContent(FlexAlign.Center)
+              .visibility(this.stackAnimating ? Visibility.Hidden : Visibility.Visible)
+              .onClick(() => {
+                this.setStackExpanded(true);
+              })
+            } else {
+              Row({ space: AppTheme.SPACE_XS }) {
+                SymbolGlyph($r('sys.symbol.chevron_down'))
+                  .fontSize(AppTheme.FONT_TINY)
+                  .fontColor([AppTheme.TEXT_TERTIARY])
+                Text($r('app.string.beanStackCollapseHint'))
+                  .fontSize(AppTheme.FONT_TINY)
+                  .fontColor(AppTheme.TEXT_TERTIARY)
+              }
+              .width('100%')
+              .height(AppTheme.MIN_TOUCH)
+              .justifyContent(FlexAlign.Center)
+              .visibility(this.stackAnimating ? Visibility.Hidden : Visibility.Visible)
+              .onClick(() => {
+                this.setStackExpanded(false);
+              })
+            }
+          } else {
+            this.shelfView()
+          }
+
+          Text($r('app.string.beanListLongPressHint'))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.TEXT_TERTIARY)
+            .width('100%')
+        }
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+      .padding({
+        left: AppTheme.PAGE_PADDING,
+        right: AppTheme.PAGE_PADDING,
+        top: this.topInset(),
+        bottom: AppTheme.CONTENT_BOTTOM_INSET_TABS
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Off)
+    .align(Alignment.TopStart)
+    .backgroundColor(AppTheme.BG)
+    .onVisibleAreaChange([0.0, 1.0], (isVisible: boolean, currentRatio: number) => {
+      if (isVisible && currentRatio > 0.9) {
+        this.syncBeans();
+      }
+    })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Move && this.viewMode === VIEW_STACK) {
+        this.allowStackExpand = true;
+      }
+    })
+    .onScrollStop(() => {
+      this.onPageScrollStop();
+    })
+  }
+
+  build() {
+    Stack() {
+      if (this.pageEpoch) {
+        this.pageContent()
+      } else {
+        this.pageContent()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(AppTheme.BG)
+  }
+}
