@@ -98,19 +98,28 @@ export struct CupStatsPage {
     })
   }
 
+  /** 桶数据在 Builder 内按下标读取：参数化 @Builder 按值传递会冻结快照。 */
+  private bucketCount(index: number): number {
+    return index < this.buckets.length ? this.buckets[index].count : 0;
+  }
+
+  private bucketLabel(index: number): string {
+    return index < this.buckets.length ? this.buckets[index].label : '';
+  }
+
   @Builder
-  chartBar(bucket: CupBucket) {
+  chartBar(index: number) {
     Column({ space: AppTheme.SPACE_XS }) {
-      Text(bucket.count > 0 ? bucket.count.toString() : '')
+      Text(this.bucketCount(index) > 0 ? this.bucketCount(index).toString() : '')
         .fontSize(AppTheme.FONT_TINY)
         .fontColor(AppTheme.TEXT_TERTIARY)
       Column()
         .width(this.barWidth)
-        .height(this.barHeight(bucket.count))
+        .height(this.barHeight(this.bucketCount(index)))
         .borderRadius(this.barWidth / 2)
-        .backgroundColor(bucket.count > 0 ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
-      if (this.range !== RANGE_MONTH && bucket.label.length > 0) {
-        Text(bucket.label)
+        .backgroundColor(this.bucketCount(index) > 0 ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
+      if (this.range !== RANGE_MONTH && this.bucketLabel(index).length > 0) {
+        Text(this.bucketLabel(index))
           .fontSize(AppTheme.FONT_TINY)
           .fontColor(AppTheme.TEXT_TERTIARY)
           .maxLines(1)
@@ -209,7 +218,7 @@ export struct CupStatsPage {
           Column({ space: AppTheme.SPACE_MD }) {
             Row({ space: AppTheme.SPACE_XS }) {
               ForEach(this.buckets, (bucket: CupBucket, index: number) => {
-                this.chartBar(bucket)
+                this.chartBar(index)
               }, (bucket: CupBucket, index: number) => `${this.range}-${this.periodOffset}-${index}`)
             }
             .width('100%')
