@@ -4,13 +4,13 @@
 
 # HappyRun
 
-**PCM03S-MAX · HarmonyOS NEXT 咖啡机控制应用**
+**Cera+ 咖啡机控制 · 豆仓管理 · 饮咖记录**
 
 发现 · 连接 · 控制 · 萃取 · 豆仓 · 记录
 
 [![HarmonyOS NEXT](https://img.shields.io/badge/HarmonyOS-NEXT-0A59F7?logo=harmonyos&logoColor=white)](https://developer.huawei.com/consumer/cn/harmonyos/)
 [![API](https://img.shields.io/badge/API-23%2B-2FB89A)](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/)
-[![Version](https://img.shields.io/badge/version-1.0.0-black)](https://github.com/sseaan/HappyRun/releases)
+[![Version](https://img.shields.io/badge/version-1.0.1-black)](https://github.com/sseaan/HappyRun/releases)
 [![BLE](https://img.shields.io/badge/BLE-PCM03S--MAX-E8793A)](AGENT.md)
 [![Build unsigned HAP](https://github.com/sseaan/HappyRun/actions/workflows/build-unsigned.yml/badge.svg)](https://github.com/sseaan/HappyRun/actions/workflows/build-unsigned.yml)
 
@@ -20,7 +20,7 @@
 
 ## 简介
 
-HappyRun 是面向 PCM03S-MAX 咖啡机的原生 HarmonyOS NEXT 控制应用，围绕“本地优先、真实连接、顺手记录”设计：
+HappyRun 是**支持 Cera+ 咖啡机（如 PCM03S-MAX）控制的咖啡工具应用**，支持设备操控、豆仓管理和饮咖记录，围绕“本地优先、真实连接、顺手记录”设计：
 
 - **设备发现与连接**：BLE 扫描、广播匹配、连接过渡、重连与异常恢复；
 - **咖啡机控制**：温度环、三种工作模式、紧急停止、工作中参数锁定；
@@ -30,7 +30,7 @@ HappyRun 是面向 PCM03S-MAX 咖啡机的原生 HarmonyOS NEXT 控制应用，�
 - **健康管理**：周/月/年杯数统计，与咖啡记录分开；
 - **本地优先**：无账号、无云端、无网络请求，数据仅保存在本机 Preferences 与沙箱文件。
 
-> 当前版本：`1.0.0`<br>
+> 当前版本：`1.0.1`<br>
 > 最低兼容：HarmonyOS 6.1.0（API 23）<br>
 > 开发/测试环境：API 26 / Mate 80 Pro Max 模拟器 / PCM03S-MAX
 
@@ -42,7 +42,7 @@ HappyRun 是面向 PCM03S-MAX 咖啡机的原生 HarmonyOS NEXT 控制应用，�
 | **控制** | 当前/预设温度、加热萃取/仅萃取/仅加热、紧急停止、状态机、℃/℉、退出/断连恢复 |
 | **豆仓** | 书架默认视图、堆叠视图滚动跟手展开、三组筛选、三种排序、剩余克数、熟成等效天数 |
 | **豆子** | 新增/编辑/详情、相册图片、主体抠图、克价、烘焙度、处理法、风味、烘焙商、拼配成分、存放状态时间轴 |
-| **记录** | 月历、最近 7 天/全月、今日摄入卡、咖啡记录列表/详情、手动咖啡因/糖/热量、品类与容量 |
+| **记录** | 月历、全月/今天列表切换、今日摄入卡、咖啡记录列表/详情、手动咖啡因/糖/热量、品类与容量 |
 | **健康** | 周/月/年杯数统计、设备自然完成萃取后计杯 |
 | **设置** | 工作参数、预约、更多设置、本地数据清理；清理设备设置不误删豆仓/记录 |
 | **体验** | 底部悬浮导航、根页 Swiper、二级页 SLIDE_RIGHT、自定义底部菜单/详情卡片、沉浸光感降级 |
@@ -57,7 +57,7 @@ HappyRun 是面向 PCM03S-MAX 咖啡机的原生 HarmonyOS NEXT 控制应用，�
 
 ## 截图
 
-> 以下为当前 1.0.0 界面；设备页展示空态。
+> 以下为当前 1.0.1 界面；设备页展示空态。
 
 | 设备 | 豆仓（堆叠） | 豆子详情 | 记录 |
 |:---:|:---:|:---:|:---:|
