@@ -325,18 +325,6 @@
       "value": "设备电量低，请尽快充电，代码：05"
     },
     {
-      "name": "materialEnabled",
-      "value": "沉浸光感已开启"
-    },
-    {
-      "name": "materialDisabled",
-      "value": "材质已关闭，使用卡片底色兜底"
-    },
-    {
-      "name": "materialFallback",
-      "value": "设备不支持沉浸光感，已降级为自适应材质"
-    },
-    {
       "name": "scanningHint",
       "value": "正在搜索附近的设备…"
     },
@@ -857,10 +845,6 @@
       "value": "健康管理"
     },
     {
-      "name": "statsRecent7",
-      "value": "最近7天"
-    },
-    {
       "name": "statsFullMonth",
       "value": "全月"
     },
@@ -891,6 +875,58 @@
     {
       "name": "statsLimit",
       "value": "上限 %d mg"
+    },
+    {
+      "name": "statsTodayCups",
+      "value": "今日杯数"
+    },
+    {
+      "name": "statsDayCups",
+      "value": "当日杯数"
+    },
+    {
+      "name": "statsDayAvgCup",
+      "value": "平均每杯"
+    },
+    {
+      "name": "statsTodayCalories",
+      "value": "今日热量"
+    },
+    {
+      "name": "statsDayCalories",
+      "value": "当日热量"
+    },
+    {
+      "name": "statsTodaySugar",
+      "value": "今日糖量"
+    },
+    {
+      "name": "statsDaySugar",
+      "value": "当日糖量"
+    },
+    {
+      "name": "statsDayFirstCup",
+      "value": "首杯时间"
+    },
+    {
+      "name": "statsDayLastCup",
+      "value": "末杯时间"
+    },
+    {
+      "name": "statsValueEmpty",
+      "value": "—"
+    },
+    {
+      "name": "statsIntakeTip",
+      "value": "适量饮用；参考上限基于常见单日建议值，因人而异。"
+    },
+    {
+      "name": "statsExpandDay",
+      "value": "展开当日数据"
+    },
+    {
+      "name": "statsCollapseDay",
+      "value": "收起当日数据"
     },
     {
       "name": "statsCaffeine",
@@ -991,14 +1027,6 @@
     {
       "name": "statsYearLabel",
       "value": "%d年"
-    },
-    {
-      "name": "statsRangeRecent",
-      "value": "%d月·最近7天"
-    },
-    {
-      "name": "statsRangeFull",
-      "value": "%d月·全月"
     },
     {
       "name": "beanDetailInfo",
@@ -1103,10 +1131,6 @@
     {
       "name": "coffeeLogCalories",
       "value": "热量"
-    },
-    {
-      "name": "coffeeLogCaffeineHint",
-      "value": "左右按钮 ±15 mg，下方滑块可微调"
     },
     {
       "name": "coffeeLogSugarHint",
@@ -1455,6 +1479,18 @@
     {
       "name": "beanStackCollapseHint",
       "value": "收起豆子列表"
+    },
+    {
+      "name": "beanMaturationFactor",
+      "value": "×%s"
+    },
+    {
+      "name": "beanMaturationFactorLabel",
+      "value": "熟成倍率"
+    },
+    {
+      "name": "beanMaturationFactorHint",
+      "value": "存放状态影响熟成速度：冷冻 ×0.1（近乎暂停）· 已开封常温 ×1.5 · 未开封 ×1.0"
     }
   ]
 }
