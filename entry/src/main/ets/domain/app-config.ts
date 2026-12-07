@@ -30,10 +30,11 @@ export class AppConfig {
   static readonly EXTRACTION_TIME_STEP: number = 10;
   static readonly EXTRACTION_TIME_DEFAULT: number = 30;
 
-  static readonly FLOW_MIN: number = 0;
-  static readonly FLOW_MAX: number = 4;
+  static readonly FLOW_MIN: number = 1;
+  static readonly FLOW_MAX: number = 15;
   static readonly FLOW_STEP: number = 1;
-  static readonly FLOW_DEFAULT: number = 0;
+  /** 设备原生中位档（第三方 Web 控制器 / CeraLib 实测默认 8）。 */
+  static readonly FLOW_DEFAULT: number = 8;
 
   // —— 时序（ms）——
   static readonly APPOINTMENT_CHECK_MS: number = 10000;

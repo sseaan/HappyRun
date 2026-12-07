@@ -13,7 +13,6 @@ import {
   modelTemperature
 } from '../domain/device-params';
 import { AltitudePoint, altitudeReference } from '../domain/altitude-reference';
-import { flowLevelText } from '../common/FlowText';
 import { flowLevel } from '../domain/device-params';
 import { SettingVM, SaveResult, ResetResult } from '../viewmodels/SettingVM';
 import { FloatingActionBar, ActionBarKind } from '../components/FloatingActionBar';
@@ -34,7 +33,7 @@ export struct SettingPage {
   @StorageProp('settingDraftPreSoak') draftPreSoak: number = 0;
   @StorageProp('settingDraftStandstill') draftStandstill: number = 0;
   @StorageProp('settingDraftExtraction') draftExtraction: number = 0;
-  @StorageProp('settingDraftFlow') draftFlow: number = 0;
+  @StorageProp('settingDraftFlow') draftFlow: number = AppConfig.FLOW_DEFAULT;
   @StorageProp('settingSaving') saving: boolean = false;
   @StorageProp('deviceListConnected') connected: boolean = false;
   @StorageProp('controlDeviceState') deviceState: number = 0;
@@ -328,7 +327,7 @@ export struct SettingPage {
               Row() {
                 this.sectionTitle($r('app.string.extractionPressure'))
                 Blank()
-                Text(flowLevelText(this.draftFlow))
+                Text(this.draftFlow.toString())
                   .fontSize(AppTheme.FONT_TITLE)
                   .fontWeight(AppTheme.WEIGHT_MEDIUM)
                   .fontColor(AppTheme.TEXT_PRIMARY)

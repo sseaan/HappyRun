@@ -129,9 +129,10 @@ export class SettingVM {
         }
         const paramsReadBack = await DeviceService.readWorkParams();
         if (paramsReadBack !== null &&
-          (paramsReadBack.extraction.value !== draft.extractionSeconds ||
-            paramsReadBack.soaking.value !== draft.preSoakSeconds ||
-            paramsReadBack.standstill.value !== draft.standstillSeconds)) {
+          (paramsReadBack.extractionSeconds !== draft.extractionSeconds ||
+            paramsReadBack.preSoakSeconds !== draft.preSoakSeconds ||
+            paramsReadBack.standstillSeconds !== draft.standstillSeconds ||
+            paramsReadBack.flow !== draft.flow)) {
           return SaveResult.FAILED;
         }
       }

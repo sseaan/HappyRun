@@ -54,7 +54,12 @@ export class DeviceParamsVM {
   }
 
   static flow(): number {
-    return DeviceParamsVM.number(ParamKeys.FLOW, AppConfig.FLOW_DEFAULT);
+    const value: number = DeviceParamsVM.number(ParamKeys.FLOW, AppConfig.FLOW_DEFAULT);
+    // 旧版本流速区间为 0–4：0 视为未设置，回到设备默认中位档。
+    if (!Number.isFinite(value) || value < AppConfig.FLOW_MIN) {
+      return AppConfig.FLOW_DEFAULT;
+    }
+    return Math.min(AppConfig.FLOW_MAX, Math.round(value));
   }
 
   static setUnit(unit: number): void {

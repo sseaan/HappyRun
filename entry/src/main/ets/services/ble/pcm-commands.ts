@@ -22,7 +22,7 @@ export class PcmCommandId {
   static readonly SET_WORK_PARAM: number = 0x18;
   /** 读今日杯数（A：`PcmBlePack.getTodayCups`）。 */
   static readonly GET_TODAY_CUPS: number = 0x19;
-  /** 工作参数收尾包；`reset()` 时带 6 字节负载（B）。 */
+  /** 复位包：保存参数后不再发送；仅 `reset()` 时带 6 字节 0（B）。 */
   static readonly WORK_PARAM_TAIL: number = 0x20;
   static readonly SET_APPOINTMENT: number = 0x23;
   static readonly GET_APPOINTMENT: number = 0x24;
@@ -118,34 +118,23 @@ export class PcmTempSetting {
   }
 }
 
-/** 三段时间参数（min / max / 当前值）。 */
-export class PcmTimeParam {
-  readonly min: number;
-  readonly max: number;
-  readonly value: number;
-
-  constructor(min: number, max: number, value: number) {
-    this.min = min;
-    this.max = max;
-    this.value = value;
-  }
-}
-
-/** 工作参数回包（B：按 `_onGetDeviceWorkParam` 的 12 字节分组推定）。 */
+/**
+ * 工作参数回读（0x17，真机 + 第三方 Web 控制器 / CeraLib 一致）：
+ *   `[流速, 预浸, 0, 0x0a, 停顿, 0, 0x0a, 萃取, …]`
+ * 即流速、预浸在头部，停顿在 [4]，萃取在 [7]；其余字节原样保留不解析。
+ */
 export class PcmWorkParams {
-  readonly extraction: PcmTimeParam;
-  readonly soaking: PcmTimeParam;
-  readonly standstill: PcmTimeParam;
-  readonly pressureMin: number;
-  readonly pressureMax: number;
+  readonly flow: number;
+  readonly preSoakSeconds: number;
+  readonly standstillSeconds: number;
+  readonly extractionSeconds: number;
 
-  constructor(extraction: PcmTimeParam, soaking: PcmTimeParam, standstill: PcmTimeParam,
-    pressureMin: number, pressureMax: number) {
-    this.extraction = extraction;
-    this.soaking = soaking;
-    this.standstill = standstill;
-    this.pressureMin = pressureMin;
-    this.pressureMax = pressureMax;
+  constructor(flow: number, preSoakSeconds: number, standstillSeconds: number,
+    extractionSeconds: number) {
+    this.flow = flow;
+    this.preSoakSeconds = preSoakSeconds;
+    this.standstillSeconds = standstillSeconds;
+    this.extractionSeconds = extractionSeconds;
   }
 }
 
@@ -212,19 +201,19 @@ export class PcmCommands {
   }
 
   /**
-   * 设置工作参数（A 命令号 0x18，B 负载）：`[预浸泡, 停顿, 萃取时间, 流速]`。
-   * 原应用随后还会补发一条空负载的 0x20 包收尾。
+   * 设置工作参数（0x18）：`[流速, 预浸, 停顿, 萃取]`。
+   * 依据第三方 Web 控制器 v1.2.0 / CeraLib 的写负载顺序（真机验证）；
+   * 官方 App 保存后直接发 0x17 回读，不需要额外的 0x20 收尾帧。
    */
   static setWorkParams(preSoakSeconds: number, standstillSeconds: number,
     extractionSeconds: number, flow: number): PcmPacket[] {
     return [
       new PcmPacket(PcmCommandId.SET_WORK_PARAM, [
+        flow & 0xff,
         preSoakSeconds & 0xff,
         standstillSeconds & 0xff,
-        extractionSeconds & 0xff,
-        flow & 0xff
-      ]),
-      new PcmPacket(PcmCommandId.WORK_PARAM_TAIL, [])
+        extractionSeconds & 0xff
+      ])
     ];
   }
 
@@ -307,17 +296,14 @@ export class PcmCommands {
     return new PcmDeviceInfo(firmware, hardware, model);
   }
 
-  /** 工作参数：12 字节，三段 (min,max,value) + 流速上下限（B）。 */
+  /**
+   * 工作参数：`[流速, 预浸, 0, 0x0a, 停顿, 0, 0x0a, 萃取, …]`（真机 + 第三方 Web 控制器）。
+   * 旧实现把 12 字节按三段 (min,max,value) 分组，与设备实际布局不符。
+   */
   static parseWorkParams(payload: number[]): PcmWorkParams | null {
-    if (payload.length < 12) {
+    if (payload.length < 8) {
       return null;
     }
-    return new PcmWorkParams(
-      new PcmTimeParam(payload[1], payload[2], payload[3]),
-      new PcmTimeParam(payload[4], payload[5], payload[6]),
-      new PcmTimeParam(payload[7], payload[8], payload[9]),
-      payload[10],
-      payload[11]
-    );
+    return new PcmWorkParams(payload[0], payload[1], payload[4], payload[7]);
   }
 }

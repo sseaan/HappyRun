@@ -66,8 +66,8 @@ export function shiftTemperature(fahrenheit: number, delta: number, unit: number
 }
 
 /**
- * 流速档位（逆向结果：设置页把 0–4 的流速映射为“低 / 中 / 高”）。
- * 低 / 中 / 高 始终按滑杆长度**三等分**：0–1→低、2→中、3–4→高（0–4 区间）。
+ * 流速档位（设备原生 1–15 档，默认 8）。
+ * 低 / 中 / 高 按滑杆长度**三等分**：1–5→低、6–10→中、11–15→高。
  */
 export const FLOW_LEVEL_LOW: number = 0;
 export const FLOW_LEVEL_MEDIUM: number = 1;

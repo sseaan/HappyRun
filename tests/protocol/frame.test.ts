@@ -116,9 +116,14 @@ async function main(): Promise<void> {
   eq('真机状态帧可解析',
     stateFrame === null ? null : PcmCommands.parseDeviceState(stateFrame.payload),
     { battery: 0x55, temperatureC: 0x22, state: 0, errorCode: 0 });
-  const params = PcmCommands.parseWorkParams([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-  eq('工作参数分组', params === null ? null : params.extraction.value, 3);
-  eq('工作参数流速上限', params === null ? null : params.pressureMax, 11);
+  const params = PcmCommands.parseWorkParams([8, 1, 0, 10, 2, 0, 10, 120, 30, 250, 1, 15]);
+  eq('工作参数：流速', params === null ? null : params.flow, 8);
+  eq('工作参数：预浸', params === null ? null : params.preSoakSeconds, 1);
+  eq('工作参数：停顿', params === null ? null : params.standstillSeconds, 2);
+  eq('工作参数：萃取', params === null ? null : params.extractionSeconds, 120);
+  eq('工作参数：短包拒绝', PcmCommands.parseWorkParams([8, 1, 0, 10, 2, 0, 10]), null);
+  eq('0x18 负载：[流速, 预浸, 停顿, 萃取]',
+    PcmCommands.setWorkParams(1, 2, 120, 8)[0].payload, [8, 1, 2, 120]);
 
   // —— WorkMode → PcmMode（两套枚举数值不同，不能直传）——
   eq('hotWater(0) → PcmMode.hotWater(1)', toPcmMode(0), PcmMode.HOT_WATER);

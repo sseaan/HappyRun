@@ -100,7 +100,7 @@ hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-
 | 4 | 读温度设置 | 控制页预设温度 = 设备实际值；范围 100–208℉ | `parseTempSetting` 字节 0/1/2 |
 | 5 | 状态轮询 | 每秒刷新电量/水温/工作状态/错误码（回包无充电态） | `parseDeviceState` 真机布局 |
 | 6 | 开始/停止 | 加热萃取 / 萃取 / 加热 三种模式启动正确，停止回待机 | `toPcmMode` 映射 + `0x02` 负载（**B：`[PcmMode, 开关]`**） |
-| 7 | 保存参数 | 写入后回读一致；不一致提示“操作失败” | `0x18` 负载顺序（**B：预浸/停顿/萃取/流速**）+ `SettingVM` 回读 |
+| 7 | 保存参数 | 写入后回读一致；不一致提示“操作失败” | `0x18` 负载顺序（**真机/第三方：流速/预浸/停顿/萃取，流速 1–15**）+ `SettingVM` 回读 |
 | 8 | 恢复默认 | `0x20/0x23/0x02/0x19/0x17` 序列被设备接受 | `PcmCommands.reset()` 6 字节 0 负载（**B**） |
 | 9 | 计杯 | 设备自然完成一次萃取/加热萃取后 +1 杯，仅加热不加 | `ControlVM` 快照监听的工作中→完成态边沿 |
 | 10 | 意外断连 | 关设备电源/走远：数值冻结、标记未连接、可重连回待机 | `PcmLink.handleConnectionChange` → `ControlVM.handleUnexpectedDisconnect` |
