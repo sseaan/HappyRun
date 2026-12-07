@@ -116,11 +116,11 @@ hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-
 > 当前应用只保留真实 BLE 形态，演示模式、演示测试页、连接方式开关、模拟设备均已删除。
 > 本地回归以协议自测 + 真机走查为准。
 
-### 4.1 发版（1.0.1）
+### 4.1 发版（1.0.2）
 
-1. 改 `AppScope/app.json5` 的 `versionName`（当前 `1.0.1`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
+1. 改 `AppScope/app.json5` 的 `versionName`（当前 `1.0.2`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
 2. 本地 `./scripts/run-protocol-tests.sh` + `hvigorw assembleHap ... -p buildMode=release`；
-3. 提交并推送 → 打**签名标签** `git tag -s v1.0.1 -m "HappyRun 1.0.1"` → `git push origin v1.0.1`；
+3. 提交并推送 → 打**签名标签** `git tag -s v1.0.2 -m "HappyRun 1.0.2"` → `git push origin v1.0.2`；
 4. `release-build` 自动出包并发布正式 Release（含 unsigned HAP/APP 与校验和）。
 
 ### 4.2 正式版（真机核验通过后）
