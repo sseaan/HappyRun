@@ -2,6 +2,27 @@ import { AppTheme } from '../common/AppTheme';
 import { BeanRules } from '../domain/bean';
 import { CoffeeCategory, CoffeeLimits, CoffeeLog, CoffeeLogRules, DrinkTemperature, IntakeTotals, VolumeUnit } from '../domain/coffee-log';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
+import { CapsuleFill, GlassCapsule } from '../components/GlassCapsule';
+
+/** 记录列表作用域胶囊的固定宽度（图标 + 「全月/今天/M月D日」+ 左右内边距）。 */
+const SCOPE_CHIP_WIDTH: number = AppTheme.MIN_TOUCH * 2 + AppTheme.SPACE_LG;
+
+/** 记录列表的作用域：全月（默认）或单日。 */
+const LIST_SCOPE_MONTH: number = 0;
+const LIST_SCOPE_DAY: number = 1;
+
+/** 当日摄入进度条的三种量。 */
+const INTAKE_CAFFEINE: number = 0;
+const INTAKE_SUGAR: number = 1;
+const INTAKE_CALORIES: number = 2;
+
+/** 当日统计卡片（三角按钮展开）的六个格子。 */
+const DAY_CUPS: number = 0;
+const DAY_AVG_CUP: number = 1;
+const DAY_CALORIES: number = 2;
+const DAY_SUGAR: number = 3;
+const DAY_FIRST_CUP: number = 4;
+const DAY_LAST_CUP: number = 5;
 
 /**
  * 记录根页（咖啡摄入日历）。
@@ -17,11 +38,15 @@ export struct StatsPage {
   @StorageProp('safeAreaBottomPx') safeAreaBottomPx: number = 0;
   @State private monthOffset: number = 0;
   @State private selectedDate: string = '';
-  @State private recentOnly: boolean = false;
+  /** 列表默认只看今天；点胶囊切到全月（选中态）。 */
+  @State private listScope: number = LIST_SCOPE_DAY;
   @State private records: CoffeeLog[] = [];
   @State private totals: IntakeTotals = new IntakeTotals(0, 0, 0, 0);
   @State private cardDate: string = '';
-  @State private caffeineLimit: number = CoffeeLimits.CAFFEINE_MG;
+  /** 当日统计卡片默认收起，三角按钮展开（带过渡动效）。 */
+  @State private dayStatsExpanded: boolean = false;
+  @State private firstCup: string = '';
+  @State private lastCup: string = '';
   /** 日志增删后翻转，强制重建页面内容，避免同 key 子树复用旧值。 */
   @State private pageEpoch: boolean = false;
   @State private detailVisible: boolean = false;
@@ -40,12 +65,43 @@ export struct StatsPage {
   }
 
   private syncState(): void {
-    const today: string = CoffeeLogVM.today();
-    this.cardDate = this.recentOnly ? today : this.selectedDate;
+    this.cardDate = this.selectedDate;
     this.totals = CoffeeLogVM.totalForDate(this.cardDate);
-    this.records = this.recentOnly
-      ? CoffeeLogVM.between(CoffeeLogVM.recentStart(7), today)
-      : CoffeeLogVM.forDate(this.selectedDate);
+    this.records = this.listScope === LIST_SCOPE_DAY
+      ? CoffeeLogVM.forDate(this.selectedDate)
+      : CoffeeLogVM.between(this.monthRangeStart(), this.monthRangeEnd());
+    this.syncCupTimes();
+  }
+
+  private monthRangeStart(): string {
+    const first: Date = this.monthFirst();
+    return BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, 1);
+  }
+
+  private monthRangeEnd(): string {
+    const first: Date = this.monthFirst();
+    return BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, this.monthDays());
+  }
+
+  /** 首杯 / 末杯取卡片日期当天有时间的记录（`HH:mm`，可直接比字符串）。 */
+  private syncCupTimes(): void {
+    const logs: CoffeeLog[] = CoffeeLogVM.forDate(this.cardDate);
+    let first: string = '';
+    let last: string = '';
+    for (let index = 0; index < logs.length; index++) {
+      const time: string = logs[index].time;
+      if (time.length === 0) {
+        continue;
+      }
+      if (first.length === 0 || time < first) {
+        first = time;
+      }
+      if (last.length === 0 || time > last) {
+        last = time;
+      }
+    }
+    this.firstCup = first;
+    this.lastCup = last;
   }
 
   private topInset(): number {
@@ -105,37 +161,28 @@ export struct StatsPage {
 
   private shiftMonth(delta: number): void {
     this.monthOffset += delta;
-    if (!this.recentOnly) {
-      const first: Date = this.monthFirst();
-      this.selectedDate = BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, 1);
-    }
+    const first: Date = this.monthFirst();
+    this.selectedDate = BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, 1);
     this.syncState();
   }
 
-  private goToday(): void {
-    this.monthOffset = 0;
-    this.selectedDate = CoffeeLogVM.today();
-    this.recentOnly = false;
-    this.syncState();
-  }
-
-  private toggleRecent(): void {
-    this.recentOnly = !this.recentOnly;
-    if (this.recentOnly) {
+  /** 「全月 / 今天」胶囊：全月是选中态，点一下切到单日列表，再点回全月。 */
+  private toggleListScope(): void {
+    if (this.listScope === LIST_SCOPE_MONTH) {
+      this.listScope = LIST_SCOPE_DAY;
       this.monthOffset = 0;
       this.selectedDate = CoffeeLogVM.today();
+    } else {
+      this.listScope = LIST_SCOPE_MONTH;
     }
     this.syncState();
   }
 
   private selectDay(day: number): void {
     this.selectedDate = this.dayKey(day);
-    this.recentOnly = false;
+    // 点日历某天：下方记录列表跟着切到那一天。
+    this.listScope = LIST_SCOPE_DAY;
     this.syncState();
-  }
-
-  private inRecentRange(key: string): boolean {
-    return this.recentOnly && key >= CoffeeLogVM.recentStart(7) && key <= CoffeeLogVM.today();
   }
 
   private cardTitle(): Resource {
@@ -144,10 +191,16 @@ export struct StatsPage {
       : $r('app.string.statsIntakeDay');
   }
 
-  private rangeText(): Resource {
-    return this.recentOnly
-      ? $r('app.string.statsRangeRecent', this.monthNumber())
-      : $r('app.string.statsRangeFull', this.monthNumber());
+  /** 胶囊文案：全月（选中）/ 今天或所选日期（未选中）。 */
+  private scopeLabel(): Resource {
+    if (this.listScope === LIST_SCOPE_MONTH) {
+      return $r('app.string.statsFullMonth');
+    }
+    if (this.selectedDate === CoffeeLogVM.today()) {
+      return $r('app.string.statsToday');
+    }
+    const parts: number[] = BeanRules.dateParts(this.selectedDate);
+    return $r('app.string.dateMonthDay', parts[1], parts[2]);
   }
 
   private recordStatus(): Resource {
@@ -164,18 +217,96 @@ export struct StatsPage {
     return CoffeeLogVM.percent(value, limit);
   }
 
-  private limitMenu(): MenuElement[] {
-    const items: MenuElement[] = [];
-    for (let index = 0; index < CoffeeLimits.CAFFEINE_OPTIONS.length; index++) {
-      const option: number = CoffeeLimits.CAFFEINE_OPTIONS[index];
-      items.push({
-        value: `${option} mg`,
-        action: () => {
-          this.caffeineLimit = option;
-        }
-      });
+  private intakeLabel(kind: number): Resource {
+    if (kind === INTAKE_CAFFEINE) {
+      return $r('app.string.statsCaffeine');
     }
-    return items;
+    if (kind === INTAKE_SUGAR) {
+      return $r('app.string.statsSugar');
+    }
+    return $r('app.string.statsCalories');
+  }
+
+  /** 进度条数值 / 比例均在 Builder 内读取（参数化 @Builder 按值传递会冻结快照）。 */
+  private intakeValueText(kind: number): string {
+    if (kind === INTAKE_CAFFEINE) {
+      return `${this.formatNumber(this.totals.caffeineMg)} mg / ${CoffeeLimits.CAFFEINE_MG} mg`;
+    }
+    if (kind === INTAKE_SUGAR) {
+      return `${this.formatNumber(this.totals.sugarG)} g / ${CoffeeLimits.SUGAR_G} g`;
+    }
+    return `${this.formatNumber(this.totals.caloriesKcal)} kcal / ${CoffeeLimits.CALORIES_KCAL} kcal`;
+  }
+
+  private intakeRatio(kind: number): number {
+    if (kind === INTAKE_CAFFEINE) {
+      return this.percentOf(this.totals.caffeineMg, CoffeeLimits.CAFFEINE_MG) / 100;
+    }
+    if (kind === INTAKE_SUGAR) {
+      return this.totals.sugarG / CoffeeLimits.SUGAR_G;
+    }
+    return this.totals.caloriesKcal / CoffeeLimits.CALORIES_KCAL;
+  }
+
+  private dayStatLabel(kind: number): Resource {
+    const today: boolean = this.cardDate === CoffeeLogVM.today();
+    if (kind === DAY_CUPS) {
+      return today ? $r('app.string.statsTodayCups') : $r('app.string.statsDayCups');
+    }
+    if (kind === DAY_AVG_CUP) {
+      return $r('app.string.statsDayAvgCup');
+    }
+    if (kind === DAY_CALORIES) {
+      return today ? $r('app.string.statsTodayCalories') : $r('app.string.statsDayCalories');
+    }
+    if (kind === DAY_SUGAR) {
+      return today ? $r('app.string.statsTodaySugar') : $r('app.string.statsDaySugar');
+    }
+    return kind === DAY_FIRST_CUP
+      ? $r('app.string.statsDayFirstCup')
+      : $r('app.string.statsDayLastCup');
+  }
+
+  private hasDayStat(kind: number): boolean {
+    if (kind === DAY_CUPS || kind === DAY_AVG_CUP || kind === DAY_CALORIES || kind === DAY_SUGAR) {
+      return this.totals.count > 0;
+    }
+    return kind === DAY_FIRST_CUP ? this.firstCup.length > 0 : this.lastCup.length > 0;
+  }
+
+  private dayStatValue(kind: number): ResourceStr {
+    if (!this.hasDayStat(kind)) {
+      return $r('app.string.statsValueEmpty');
+    }
+    if (kind === DAY_CUPS) {
+      return `${this.totals.count}`;
+    }
+    if (kind === DAY_AVG_CUP) {
+      return this.formatNumber(Math.round(this.totals.caffeineMg / this.totals.count));
+    }
+    if (kind === DAY_CALORIES) {
+      return this.formatNumber(this.totals.caloriesKcal);
+    }
+    if (kind === DAY_SUGAR) {
+      return this.formatNumber(this.totals.sugarG);
+    }
+    return kind === DAY_FIRST_CUP ? this.firstCup : this.lastCup;
+  }
+
+  private dayStatUnit(kind: number): ResourceStr {
+    if (kind === DAY_CUPS) {
+      return $r('app.string.cupUnit');
+    }
+    if (kind === DAY_AVG_CUP) {
+      return $r('app.string.statsMgUnit');
+    }
+    if (kind === DAY_CALORIES) {
+      return 'kcal';
+    }
+    if (kind === DAY_SUGAR) {
+      return 'g';
+    }
+    return '';
   }
 
   private toast(message: Resource): void {
@@ -268,24 +399,6 @@ export struct StatsPage {
       Blank()
 
       Row({ space: AppTheme.SPACE_XS }) {
-        Row({ space: AppTheme.SPACE_XS }) {
-          SymbolGlyph($r('sys.symbol.calendar'))
-            .fontSize(AppTheme.ICON_SM)
-            .fontColor([this.recentOnly ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY])
-          Text(this.recentOnly
-            ? $r('app.string.statsRecent7')
-            : $r('app.string.statsFullMonth'))
-            .fontSize(AppTheme.FONT_CAPTION)
-            .fontColor(this.recentOnly ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
-        }
-        .height(36)
-        .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
-        .backgroundColor(this.recentOnly ? AppTheme.ACCENT_SOFT : AppTheme.CARD_BG)
-        .borderRadius(18)
-        .onClick(() => {
-          this.toggleRecent();
-        })
-
         SymbolGlyph($r('sys.symbol.chevron_left'))
           .fontSize(AppTheme.ICON_MD)
           .fontColor([AppTheme.TEXT_SECONDARY])
@@ -375,8 +488,7 @@ export struct StatsPage {
     .width('100%')
     .height(AppTheme.CALENDAR_CELL_HEIGHT)
     .borderRadius(AppTheme.SPACE_MD)
-    .backgroundColor(this.selectedDate === this.dayKey(day) ? AppTheme.ACCENT :
-      (this.inRecentRange(this.dayKey(day)) ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK))
+    .backgroundColor(this.selectedDate === this.dayKey(day) ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
     .onClick(() => {
       this.selectDay(day);
     })
@@ -409,14 +521,14 @@ export struct StatsPage {
   }
 
   @Builder
-  intakeRow(label: Resource, value: string, ratio: number) {
+  intakeRow(kind: number) {
     Column({ space: AppTheme.SPACE_XS }) {
       Row() {
-        Text(label)
+        Text(this.intakeLabel(kind))
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.TEXT_SECONDARY)
         Blank()
-        Text(value)
+        Text(this.intakeValueText(kind))
           .fontSize(AppTheme.FONT_TINY)
           .fontColor(AppTheme.TEXT_TERTIARY)
       }
@@ -429,13 +541,67 @@ export struct StatsPage {
           .borderRadius(AppTheme.SPACE_XS / 2)
           .backgroundColor(AppTheme.GAUGE_TRACK)
         Row()
-          .width(`${Math.min(100, Math.max(0, ratio * 100))}%`)
+          .width(`${Math.min(100, Math.max(0, this.intakeRatio(kind) * 100))}%`)
           .height(AppTheme.SPACE_XS)
           .borderRadius(AppTheme.SPACE_XS / 2)
           .backgroundColor(AppTheme.ACCENT)
       }
       .width('100%')
       .height(AppTheme.SPACE_XS)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  dayStatTile(kind: number) {
+    Column({ space: AppTheme.SPACE_XS }) {
+      Text(this.dayStatLabel(kind))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+      Row({ space: 2 }) {
+        Text(this.dayStatValue(kind))
+          .fontSize(AppTheme.FONT_TITLE)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(this.hasDayStat(kind) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_TERTIARY)
+        if (this.hasDayStat(kind)) {
+          Text(this.dayStatUnit(kind))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.TEXT_TERTIARY)
+            .padding({ bottom: 2 })
+        }
+      }
+      .alignItems(VerticalAlign.Bottom)
+    }
+    .layoutWeight(1)
+    .padding(AppTheme.SPACE_MD)
+    .backgroundColor(AppTheme.GAUGE_TRACK)
+    .borderRadius(AppTheme.ROW_RADIUS)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  dayStatsGrid() {
+    Column({ space: AppTheme.SPACE_SM }) {
+      Row({ space: AppTheme.SPACE_SM }) {
+        this.dayStatTile(DAY_CUPS)
+        this.dayStatTile(DAY_AVG_CUP)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        this.dayStatTile(DAY_CALORIES)
+        this.dayStatTile(DAY_SUGAR)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        this.dayStatTile(DAY_FIRST_CUP)
+        this.dayStatTile(DAY_LAST_CUP)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
     }
     .width('100%')
   }
@@ -470,7 +636,7 @@ export struct StatsPage {
             Text('·')
               .fontSize(AppTheme.FONT_CAPTION)
               .fontColor(AppTheme.TEXT_TERTIARY)
-            Text(`${this.percentOf(this.totals.caffeineMg, this.caffeineLimit)}%`)
+            Text(`${this.percentOf(this.totals.caffeineMg, CoffeeLimits.CAFFEINE_MG)}%`)
               .fontSize(AppTheme.FONT_CAPTION)
               .fontColor(AppTheme.TEXT_SECONDARY)
             Text('·')
@@ -486,32 +652,65 @@ export struct StatsPage {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        Row({ space: 2 }) {
-          Text($r('app.string.statsLimit', this.caffeineLimit))
+        Row({ space: AppTheme.SPACE_XS }) {
+          Text($r('app.string.statsLimit', CoffeeLimits.CAFFEINE_MG))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.TEXT_SECONDARY)
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(AppTheme.FONT_TINY)
-            .fontColor([AppTheme.TEXT_TERTIARY])
+            .height(30)
+            .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM })
+            .backgroundColor(AppTheme.GAUGE_TRACK)
+            .borderRadius(15)
+
+          Stack() {
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(AppTheme.ICON_SM)
+              .fontColor([AppTheme.TEXT_TERTIARY])
+              // 展开时旋转 180°，旋转本身由 animateTo 补间。
+              .rotate({ angle: this.dayStatsExpanded ? 180 : 0 })
+          }
+          .width(AppTheme.MIN_TOUCH)
+          .height(AppTheme.MIN_TOUCH)
+          .borderRadius(AppTheme.MIN_TOUCH / 2)
+          .accessibilityText(this.dayStatsExpanded
+            ? $r('app.string.statsCollapseDay')
+            : $r('app.string.statsExpandDay'))
+          .onClick(() => {
+            this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
+              this.dayStatsExpanded = !this.dayStatsExpanded;
+            });
+          })
         }
-        .height(30)
-        .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM })
-        .backgroundColor(AppTheme.GAUGE_TRACK)
-        .borderRadius(15)
-        .bindMenu(this.limitMenu())
+        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
       .alignItems(VerticalAlign.Top)
 
-      this.intakeRow($r('app.string.statsCaffeine'),
-        `${this.formatNumber(this.totals.caffeineMg)} mg / ${this.caffeineLimit} mg`,
-        this.percentOf(this.totals.caffeineMg, this.caffeineLimit) / 100)
-      this.intakeRow($r('app.string.statsSugar'),
-        `${this.formatNumber(this.totals.sugarG)} g / ${CoffeeLimits.SUGAR_G} g`,
-        this.totals.sugarG / CoffeeLimits.SUGAR_G)
-      this.intakeRow($r('app.string.statsCalories'),
-        `${this.formatNumber(this.totals.caloriesKcal)} kcal / ${CoffeeLimits.CALORIES_KCAL} kcal`,
-        this.totals.caloriesKcal / CoffeeLimits.CALORIES_KCAL)
+      this.intakeRow(INTAKE_CAFFEINE)
+      this.intakeRow(INTAKE_SUGAR)
+      this.intakeRow(INTAKE_CALORIES)
+
+      if (this.dayStatsExpanded) {
+        Column({ space: AppTheme.SPACE_MD }) {
+          Divider().color(AppTheme.DIVIDER)
+          this.dayStatsGrid()
+        }
+        .width('100%')
+        .transition(TransitionEffect.OPACITY
+          .combine(TransitionEffect.translate({ y: -AppTheme.SPACE_SM }))
+          .animation({ duration: 220, curve: Curve.EaseOut }))
+      }
+
+      Row({ space: AppTheme.SPACE_XS }) {
+        SymbolGlyph($r('sys.symbol.info_circle'))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor([AppTheme.TEXT_TERTIARY])
+        Text($r('app.string.statsIntakeTip'))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .padding(AppTheme.CARD_PADDING)
@@ -527,31 +726,39 @@ export struct StatsPage {
         .fontSize(AppTheme.FONT_HEADING)
         .fontWeight(AppTheme.WEIGHT_BOLD)
         .fontColor(AppTheme.TEXT_PRIMARY)
-      Text(this.rangeText())
-        .fontSize(AppTheme.FONT_TINY)
-        .fontColor(AppTheme.TEXT_TERTIARY)
-        .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 2, bottom: 2 })
-        .backgroundColor(AppTheme.GAUGE_TRACK)
-        .borderRadius(AppTheme.SPACE_SM)
       Blank()
-      Row({ space: AppTheme.SPACE_XS }) {
-        SymbolGlyph($r('sys.symbol.calendar'))
-          .fontSize(AppTheme.ICON_SM)
-          .fontColor([AppTheme.TEXT_SECONDARY])
-        Text($r('app.string.statsToday'))
-          .fontSize(AppTheme.FONT_CAPTION)
-          .fontColor(AppTheme.TEXT_SECONDARY)
+      GlassCapsule({
+        fixedWidth: SCOPE_CHIP_WIDTH,
+        capsuleHeight: 36,
+        capsuleRadius: 18,
+        solid: this.scopeSolid(),
+        capsuleFill: this.scopeSolid() ? CapsuleFill.AccentSoft : CapsuleFill.Card
+      }) {
+        Row({ space: AppTheme.SPACE_XS }) {
+          SymbolGlyph($r('sys.symbol.calendar'))
+            .fontSize(AppTheme.ICON_SM)
+            .fontColor([this.listScope === LIST_SCOPE_MONTH ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY])
+          Text(this.scopeLabel())
+            .fontSize(AppTheme.FONT_CAPTION)
+            .fontColor(this.listScope === LIST_SCOPE_MONTH ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
+            .maxLines(1)
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+        .accessibilityText(this.scopeLabel())
+        .onClick(() => {
+          this.toggleListScope();
+        })
       }
-      .height(36)
-      .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
-      .backgroundColor(AppTheme.CARD_BG)
-      .borderRadius(18)
-      .onClick(() => {
-        this.goToday();
-      })
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
+  }
+
+  /** 全月是选中态（实底）；未选中时才有材质层。 */
+  private scopeSolid(): boolean {
+    return this.listScope === LIST_SCOPE_MONTH;
   }
 
   @Builder
@@ -577,7 +784,7 @@ export struct StatsPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          if (this.recentOnly) {
+          if (this.listScope === LIST_SCOPE_MONTH) {
             Text(this.recordDateText(log))
               .fontSize(AppTheme.FONT_TINY)
               .fontColor(AppTheme.TEXT_TERTIARY)
