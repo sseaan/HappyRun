@@ -920,8 +920,7 @@ export struct BeanCellarPage {
     }
     .width('100%')
     .height(140)
-    .backgroundColor(bean.imageUri.length > 0 && !BeanImageService.isCutout(bean.imageUri)
-      ? Color.Transparent : AppTheme.ACCENT_SOFT)
+    .backgroundColor(bean.imageUri.length > 0 ? Color.Transparent : AppTheme.ACCENT_SOFT)
     .borderRadius(AppTheme.SPACE_MD)
     .shadow({ radius: 8, color: alphaColor('#000000', 0.10), offsetY: 3 })
   }
