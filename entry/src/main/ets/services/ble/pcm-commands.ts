@@ -164,14 +164,6 @@ export class PcmCommands {
     return new PcmPacket(PcmCommandId.GET_TEMP_SETTING, []);
   }
 
-  static readAppointment(): PcmPacket {
-    return new PcmPacket(PcmCommandId.GET_APPOINTMENT, []);
-  }
-
-  static readCups(): PcmPacket {
-    return new PcmPacket(PcmCommandId.GET_CUPS, []);
-  }
-
   static readTodayCups(): PcmPacket {
     return new PcmPacket(PcmCommandId.GET_TODAY_CUPS, []);
   }

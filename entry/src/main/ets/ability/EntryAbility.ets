@@ -5,7 +5,6 @@ import { MaterialPolicy } from '../common/MaterialPolicy';
 import { SafeArea } from '../common/SafeArea';
 import { StorageService } from '../services/storage';
 import { DeviceParamsVM } from '../viewmodels/DeviceParamsVM';
-import { DeviceKeys } from '../viewmodels/DeviceKeys';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { CupStatsVM } from '../viewmodels/CupStatsVM';
 import { BeanVM } from '../viewmodels/BeanVM';

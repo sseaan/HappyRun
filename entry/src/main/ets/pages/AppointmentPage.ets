@@ -1,7 +1,6 @@
 import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit';
 import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar } from '../common/HdsTitleBar';
-import { modeText } from '../common/ModeText';
 import { AppointmentVM } from '../viewmodels/AppointmentVM';
 import { ModeButtons } from '../components/ModeButtons';
 

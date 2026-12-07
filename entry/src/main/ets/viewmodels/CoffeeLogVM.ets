@@ -247,13 +247,6 @@ export class CoffeeLogVM {
     return BeanRules.todayKey();
   }
 
-  /** 最近 N 天（含今天）的起始日期键。 */
-  static recentStart(days: number): string {
-    const now: Date = new Date();
-    now.setDate(now.getDate() - (days - 1));
-    return BeanRules.makeDateKey(now.getFullYear(), now.getMonth() + 1, now.getDate());
-  }
-
   static percent(value: number, limit: number): number {
     if (limit <= 0) {
       return 0;

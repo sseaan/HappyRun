@@ -58,11 +58,6 @@ export class ControlVM {
     return value === undefined ? RunPhase.NONE : value;
   }
 
-  static currentTemperatureF(): number {
-    const value: number | undefined = AppStorage.get<number>(ControlKeys.CURRENT_TEMP_F);
-    return value === undefined ? 0 : value;
-  }
-
   static selectedMode(): number {
     const value: number | undefined = AppStorage.get<number>(ControlKeys.SELECTED_MODE);
     return value === undefined ? WorkMode.HOT_EXTRACTION : value;
@@ -75,10 +70,6 @@ export class ControlVM {
 
   static isWorking(): boolean {
     return isWorkingState(ControlVM.deviceState());
-  }
-
-  static selectMode(mode: number): void {
-    AppStorage.setOrCreate(ControlKeys.SELECTED_MODE, mode);
   }
 
   /**

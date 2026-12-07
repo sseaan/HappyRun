@@ -41,10 +41,6 @@ export class MaterialPolicy {
     return value === undefined ? true : value;
   }
 
-  static setEnabled(value: boolean): void {
-    AppStorage.setOrCreate(MaterialPolicy.KEY_ENABLED, value);
-  }
-
   /** 真正可以用材质的条件：开关打开且设备支持。 */
   static immersive(): boolean {
     return MaterialPolicy.enabled() && MaterialPolicy.supported();
@@ -89,16 +85,5 @@ export class MaterialPolicy {
     } catch (error) {
       return undefined;
     }
-  }
-
-  /** 走查用的状态文案，页面不需要自己拼字符串。 */
-  static summary(): Resource {
-    if (!MaterialPolicy.enabled()) {
-      return $r('app.string.materialDisabled');
-    }
-    if (!MaterialPolicy.supported()) {
-      return $r('app.string.materialFallback');
-    }
-    return $r('app.string.materialEnabled');
   }
 }

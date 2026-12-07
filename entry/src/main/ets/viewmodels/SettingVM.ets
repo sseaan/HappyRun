@@ -91,11 +91,6 @@ export class SettingVM {
     AppStorage.setOrCreate(SettingKeys.FLOW, flow);
   }
 
-  static isSaving(): boolean {
-    const value: boolean | undefined = AppStorage.get<boolean>(SettingKeys.SAVING);
-    return value === undefined ? false : value;
-  }
-
   /**
    * 保存：未连接/工作中直接拒绝；先写温度并回读，再写工作参数并回读。
    */

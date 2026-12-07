@@ -53,10 +53,6 @@ export class DeviceService {
     return DeviceService.lastNearby;
   }
 
-  static scanMatchedCount(): number {
-    return DeviceService.lastMatched;
-  }
-
   /** 本机是否具备 BLE 能力（系统能力 + 蓝牙开关）。 */
   static isBleSupported(): boolean {
     if (!canIUse('SystemCapability.Communication.Bluetooth.Core')) {

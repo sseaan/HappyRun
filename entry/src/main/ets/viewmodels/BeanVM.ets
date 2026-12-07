@@ -1,4 +1,4 @@
-import { Bean, BeanRules, BeanStage, StorageEvent } from '../domain/bean';
+import { Bean, BeanRules, StorageEvent } from '../domain/bean';
 import { StorageService } from '../services/storage';
 
 export class BeanKeys {
@@ -265,24 +265,6 @@ export class BeanVM {
     return removed;
   }
 
-  /** 只更新图片（详情页「改用默认豆袋」）。 */
-  static setImage(beanId: string, imageUri: string): boolean {
-    const list: Bean[] = BeanVM.beans();
-    for (let index = 0; index < list.length; index++) {
-      const bean: Bean = list[index];
-      if (bean.id === beanId) {
-        list[index] = new Bean(bean.id, bean.name, bean.grams, bean.remainGrams, bean.price,
-          bean.origin, bean.roast, bean.estate, bean.processes, bean.variety, bean.altitude,
-          bean.roastDate, bean.flavors, bean.category, bean.composition, bean.restDays,
-          bean.peakDays, imageUri, bean.roaster, bean.blendComponents, bean.storageOpened,
-          bean.storageRefrigerated, bean.storageEvents);
-        BeanVM.persist(list);
-        return true;
-      }
-    }
-    return false;
-  }
-
   /** 新建记录的 id。 */
   static newId(): string {
     return `${Date.now()}`;
@@ -333,37 +315,5 @@ export class BeanVM {
   static totalCount(): number {
     return BeanVM.beans().length;
   }
-
-  static totalGrams(): number {
-    const list: Bean[] = BeanVM.beans();
-    let total: number = 0;
-    for (let index = 0; index < list.length; index++) {
-      total += list[index].grams;
-    }
-    return total;
-  }
-
-  /** 全仓平均克价（总价 / 总克数）。 */
-  static averagePricePerGram(): number {
-    const list: Bean[] = BeanVM.beans();
-    let grams: number = 0;
-    let price: number = 0;
-    for (let index = 0; index < list.length; index++) {
-      grams += list[index].grams;
-      price += list[index].price;
-    }
-    return BeanRules.pricePerGramOf(grams, price);
-  }
-
-  static stageCount(stage: number): number {
-    const list: Bean[] = BeanVM.beans();
-    const now: Date = new Date();
-    let count: number = 0;
-    for (let index = 0; index < list.length; index++) {
-      if (BeanRules.stageOf(list[index], now) === stage) {
-        count++;
-      }
-    }
-    return count;
-  }
 }
+

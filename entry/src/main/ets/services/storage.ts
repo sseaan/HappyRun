@@ -1,7 +1,6 @@
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import { DeviceParams, defaultDeviceParams } from '../domain/device-params';
-import { AppConfig } from '../domain/app-config';
 
 const STORE_NAME: string = 'happyrun_settings';
 /** 豆仓单独一个偏好库：清理设备设置时不误删用户咖啡豆记录。 */
@@ -129,19 +128,6 @@ export class StorageService {
       await store.flush();
     } catch (error) {
       // 忽略持久化失败。
-    }
-  }
-
-  static async loadLastDeviceName(): Promise<string | null> {
-    try {
-      const store: preferences.Preferences | null = await StorageService.store();
-      if (store === null) {
-        return null;
-      }
-      const name: string = String(await store.get(KEY_LAST_DEVICE_NAME, ''));
-      return name.length > 0 ? name : null;
-    } catch (error) {
-      return null;
     }
   }
 

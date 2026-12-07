@@ -66,11 +66,6 @@ export class DeviceListVM {
     return value === undefined ? false : value;
   }
 
-  static hasDevice(): boolean {
-    const value: boolean | undefined = AppStorage.get<boolean>(DeviceKeys.HAS_DEVICE);
-    return value === undefined ? false : value;
-  }
-
   static pending(): number {
     const value: number | undefined = AppStorage.get<number>(DeviceKeys.PENDING);
     return value === undefined ? PendingAction.NONE : value;

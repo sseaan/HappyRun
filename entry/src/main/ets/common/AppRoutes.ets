@@ -64,11 +64,6 @@ export class AppNav {
     AppNav.stack = stack;
   }
 
-  static isAttached(): boolean {
-    return AppNav.stack !== null;
-  }
-
-  /** Pushes a destination; the device list is the root, so it clears the stack. */
   static push(route: string, param: string | null = null): void {
     const stack: NavPathStack | null = AppNav.stack;
     if (stack === null) {
@@ -108,10 +103,5 @@ export class AppNav {
     if (stack !== null && stack.size() > 0) {
       stack.pop();
     }
-  }
-
-  static depth(): number {
-    const stack: NavPathStack | null = AppNav.stack;
-    return stack === null ? 0 : stack.size();
   }
 }

@@ -178,7 +178,6 @@ export class CoffeeLimits {
   static readonly CAFFEINE_MG: number = 400;
   static readonly SUGAR_G: number = 50;
   static readonly CALORIES_KCAL: number = 500;
-  static readonly CAFFEINE_OPTIONS: number[] = [200, 300, 400, 500];
 }
 
 /** 一个日期或一段日期的摄入合计。 */
