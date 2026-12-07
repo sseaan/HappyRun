@@ -42,7 +42,7 @@ async function main(): Promise<void> {
   check('状态快照已写入', snapshot !== null);
   const value: PcmDeviceSnapshot | null = snapshot;
   check('电量为 A 级字节布局', value !== null && value.battery === 78);
-  check('充电态解析', value !== null && value.chargeState === 0);
+  check('水温按摄氏度解析', value !== null && value.temperatureC === 25);
 
   check('温度设置已读到', link.tempSetting !== null);
   check('温度下限 100℉', link.tempSetting !== null && link.tempSetting.minF === 100);

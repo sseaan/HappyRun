@@ -10,7 +10,6 @@ import { AppTheme } from '../common/AppTheme';
 export struct DeviceCard {
   @Prop deviceName: string = '';
   @Prop battery: number = 0;
-  @Prop charging: boolean = false;
   @Prop connected: boolean = false;
   @Prop busy: boolean = false;
   @Prop busyLabel: Resource = $r('app.string.connecting');
@@ -28,7 +27,7 @@ export struct DeviceCard {
   batteryLine() {
     if (this.battery >= 0) {
       Row({ space: AppTheme.SPACE_XS }) {
-        SymbolGlyph(this.charging ? $r('sys.symbol.battery_bolt_fill') : $r('sys.symbol.battery'))
+        SymbolGlyph($r('sys.symbol.battery'))
           .fontSize(AppTheme.ICON_SM)
           .fontColor([AppTheme.TEXT_SECONDARY])
         Row() {
@@ -38,11 +37,6 @@ export struct DeviceCard {
           Text($r('app.string.percentUnit'))
             .fontSize(AppTheme.FONT_CAPTION)
             .fontColor(AppTheme.TEXT_SECONDARY)
-        }
-        if (this.charging) {
-          Text($r('app.string.batteryCharging'))
-            .fontSize(AppTheme.FONT_CAPTION)
-            .fontColor(AppTheme.TEXT_TERTIARY)
         }
       }
     }

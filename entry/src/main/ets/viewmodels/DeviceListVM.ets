@@ -33,9 +33,6 @@ export class DeviceListVM {
     if (AppStorage.get<number>(DeviceKeys.BATTERY) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.BATTERY, 0);
     }
-    if (AppStorage.get<boolean>(DeviceKeys.CHARGING) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.CHARGING, false);
-    }
     if (AppStorage.get<number>(DeviceKeys.PENDING) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.NONE);
     }
@@ -76,11 +73,6 @@ export class DeviceListVM {
     return value === undefined ? 0 : value;
   }
 
-  static charging(): boolean {
-    const value: boolean | undefined = AppStorage.get<boolean>(DeviceKeys.CHARGING);
-    return value === undefined ? false : value;
-  }
-
   static deviceName(): string {
     const value: string | undefined = AppStorage.get<string>(DeviceKeys.DEVICE_NAME);
     return value === undefined ? '' : value;
@@ -107,7 +99,6 @@ export class DeviceListVM {
       AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
       if (device.battery >= 0) {
         AppStorage.setOrCreate(DeviceKeys.BATTERY, device.battery);
-        AppStorage.setOrCreate(DeviceKeys.CHARGING, device.charging);
       }
       AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
       AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, true);
@@ -136,7 +127,7 @@ export class DeviceListVM {
     for (let index = 0; index < segments.length; index++) {
       const parts: string[] = segments[index].split('|');
       if (parts.length >= 4) {
-        list.push(new DeviceInfo(parts[0], parts[1], Number(parts[2]), parts[3] === '1'));
+        list.push(new DeviceInfo(parts[0], parts[1], Number(parts[2])));
       }
     }
     return list;
@@ -146,7 +137,8 @@ export class DeviceListVM {
     const segments: string[] = [];
     for (let index = 0; index < list.length; index++) {
       const device: DeviceInfo = list[index];
-      segments.push(`${device.id}|${device.name}|${device.battery}|${device.charging ? '1' : '0'}`);
+      // 第 4 段是历史充电态字段：机型不回传充电态，固定写 0 以兼容旧编码。
+      segments.push(`${device.id}|${device.name}|${device.battery}|0`);
     }
     return segments.join(';');
   }
@@ -210,7 +202,7 @@ export class DeviceListVM {
     let changed: boolean = false;
     for (let index = 0; index < list.length; index++) {
       if (list[index].id === oldId) {
-        list[index] = new DeviceInfo(newId, list[index].name, list[index].battery, list[index].charging);
+        list[index] = new DeviceInfo(newId, list[index].name, list[index].battery);
         changed = true;
       }
     }
@@ -329,7 +321,6 @@ export class DeviceListVM {
     AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
     AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.NONE);
     AppStorage.setOrCreate(DeviceKeys.BATTERY, 0);
-    AppStorage.setOrCreate(DeviceKeys.CHARGING, false);
     AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, '');
     AppStorage.setOrCreate(DeviceKeys.DEVICES, '');
     AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');

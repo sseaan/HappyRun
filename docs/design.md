@@ -366,7 +366,7 @@ HdsNavigation(this.stack) { /* 页面内容 */ }
 
 - 右上角 `BATTERY_RING_SIZE = 44` 圆环，`ProgressType.Ring`，`strokeWidth = BATTERY_RING_STROKE`。
 - 弧长 = 电量百分比；`SUCCESS` 正常、`WARNING` 低于低电量阈值。
-- 圆心：充电时 `bolt` 图标，否则百分比（`FONT_TINY`）；未连接 `opacity 0.4`。
+- 圆心：百分比（`FONT_TINY`）；未连接 `opacity 0.4`。
 
 ### 6.3.2 磁贴入口
 
@@ -394,7 +394,7 @@ HdsNavigation(this.stack) { /* 页面内容 */ }
 
 ### 6.6 电量与连接状态
 
-- 电量：图标 16vp + 百分比 `FONT_CAPTION`；充电时图标替换为充电态，不使用动画闪烁。
+- 电量：图标 16vp + 百分比 `FONT_CAPTION`；设备回包不含充电态，不显示充电图标，不使用动画闪烁。
 - 电量未知（真实设备尚未上报）时整行隐藏，不显示 0%。
 - 连接状态：8vp 圆点（成功/错误色）+ 文字，圆点与文字间距 6vp，放在状态卡左上或标题下方。
 

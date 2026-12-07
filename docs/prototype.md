@@ -133,7 +133,7 @@ lib/
 | `BaseDeviceInfo` | `mac`、`name` | 设备信息基类 |
 | `DeviceInfo` | 继承 `BaseDeviceInfo`；另有 productId / protocolType / encryptId 等（B，来自扫描解析日志） | 设备信息 |
 | `PcmDevice` | `batteryLevel` 等，继承 `BaseDevice` | PCM 设备模型 |
-| `BatteryLevel` | `level`、`chargeState` | 电量与充电态 |
+| `BatteryLevel` | `level`、`chargeState` | 电量与充电态（PCM03S-MAX 回包未携带充电态） |
 | `DeviceAppoint` | `mode`(AppointMode)、`pcmMode`(PcmMode)、`hour`、`minute`、`tipMode`(TipMode)、`beepIndex` | 预约（设备侧） |
 | `ExtractionTime` | `min`、`max`、`time` | 萃取时间 |
 | `ExtractionPressure` | `min`、`max`、`pressure` | 流速 |
@@ -269,13 +269,15 @@ CREATE TABLE IF NOT EXISTS cups (
 | hotExtraction(1) 加热萃取 | hotExtraction(0) |
 | extraction(2) 萃取 | onlyExtraction(2) |
 
-### 6.4 通知/回包负载（A：`PcmDevice._onGet*` 的下标）
+### 6.4 通知/回包负载（真机 + 第三方 Web 控制器 v1.2.0 对照）
 
 | 命令 | 负载布局 | 说明 |
 |---|---|---|
-| `0x00` 设备状态 | `[?, 电量, 充电态, 温度℉, PcmDeviceState, PcmWorkErrorCode, …]` | 下标 1–5；充电态 0/1/2 对应 `ChargeState` |
+| `0x00` 设备状态 | `[固定 0x01, 电量, 机型相关, 水温℃, PcmDeviceState, PcmWorkErrorCode, …]` | 首字节恒为 `0x01`，**不是充电态**（未充电/充电时相同）；本机 `[1]=0x55`（85%）、`[3]=0x22`（34℃）、`[4]=0`（待机） |
 | `0x15` 温度设置 | `[min℉, max℉, 预设℉]` | 单位华氏，`min`/`max` 写入 `DeviceMaxMinValue` |
 | `0x18` 工作参数 | 12 字节：三段 `(min, max, value)` + 流速上下限 | 顺序为萃取 / 预浸 / 停顿（B） |
+
+> 充电态：APK 里有 `ChargeState` 枚举，但 PCM03S-MAX 的 `0x00` 回包中没有可验证的充电字段（真机与第三方 Web 控制器均不解析）。App 只用 `BatteryLevel.level`，不显示“充电中”。
 
 错误码 1–5 触发弹窗，文案见 §附录 A 的 `dryBurningTip` 等。
 
@@ -931,6 +933,8 @@ CREATE TABLE IF NOT EXISTS cups (
 | `UpgradePageState` | deviceNeedUpgrade=0, deviceIsLatestVersion=1, deviceUpgrading=2, connectingUpgradeDevice=3, connectDeviceFailedRetry=4, loadingFirmwareInfo=5 |
 | `PcmProtocolMode` | unknown=0, tryingNew=1, tryingLegacy=2, xor=3, legacy=4 |
 | `MyThemeMode` | pcm=0, smartMug=1 |
+
+> `ChargeState` 只是 APK 里的枚举：PCM03S-MAX 的 `0x00` 回包首字节恒为 `0x01`，不能当充电态；App 不显示充电中。
 
 ---
 

@@ -86,14 +86,15 @@ async function main(): Promise<void> {
   noisy.push([0x00, 0xff, 0x33].concat(tempFrame));
   eq('噪声后可重同步', noisy.next(), tempFrame);
 
-  // —— 回包解析（A 级字节布局 + 真机实测语义）——
-  // 真机：7e 00 0b c5 00 01 55 c4 22 00 00 → 充电中 / 85% / 目标196℉ / 当前34℃ / 待机 / 无错误
+  // —— 回包解析（真机布局 + 第三方 Web 控制器 v1.2.0 对照）——
+  // 真机：7e 00 0b c5 00 01 55 c4 22 00 00 → 85% / 机型字节 0xc4 / 当前34℃ / 待机 / 无错误
+  // 注意：首字节 01 是固定值，不是充电态（未充电时同样为 01）。
   eq('设备状态解析（真机样例）',
     PcmCommands.parseDeviceState([0x01, 0x55, 0xc4, 0x22, 0x00, 0x00]),
-    { battery: 0x55, chargeState: 1, targetTempF: 0xc4, temperatureC: 0x22, state: 0, errorCode: 0 });
-  eq('设备状态解析：非法充电值当未充电',
+    { battery: 0x55, temperatureC: 0x22, state: 0, errorCode: 0 });
+  eq('设备状态解析：首字节不参与电量/温度',
     PcmCommands.parseDeviceState([0x09, 78, 196, 34, 3, 0]),
-    { battery: 78, chargeState: 0, targetTempF: 196, temperatureC: 34, state: 3, errorCode: 0 });
+    { battery: 78, temperatureC: 34, state: 3, errorCode: 0 });
   eq('温度设置解析',
     PcmCommands.parseTempSetting([100, 208, 140]),
     { minF: 100, maxF: 208, presetF: 140 });
@@ -114,7 +115,7 @@ async function main(): Promise<void> {
   const stateFrame = PcmFrameCodec.parse([0x7e, 0x00, 0x0b, 0xc5, 0x00, 0x01, 0x55, 0xc4, 0x22, 0x00, 0x00]);
   eq('真机状态帧可解析',
     stateFrame === null ? null : PcmCommands.parseDeviceState(stateFrame.payload),
-    { battery: 0x55, chargeState: 1, targetTempF: 0xc4, temperatureC: 0x22, state: 0, errorCode: 0 });
+    { battery: 0x55, temperatureC: 0x22, state: 0, errorCode: 0 });
   const params = PcmCommands.parseWorkParams([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   eq('工作参数分组', params === null ? null : params.extraction.value, 3);
   eq('工作参数流速上限', params === null ? null : params.pressureMax, 11);

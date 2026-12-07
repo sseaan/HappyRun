@@ -26,7 +26,8 @@ export class ControlKeys {
 /**
  * 控制首页 ViewModel。
  *
- * 真机口径：状态 / 温度 / 电量 / 充电 / 错误码 **全部来自设备回包**，
+ * 真机口径：状态 / 温度 / 电量 / 错误码 **全部来自设备回包**；
+ * 设备状态回包不含充电态，界面不显示“充电中”。
  * 本地不做加热时长估算、不做温度爬升模拟、不做倒计时；
  * 阶段（加热中 / 制作中）只按「是否工作中 + 当前温度是否到预设」推导。
  */
@@ -75,7 +76,7 @@ export class ControlVM {
   /**
    * 把设备回包投影到界面状态。
    *
-   * - 状态、温度（℃）、电量、充电、错误码直接写 AppStorage；
+   * - 状态、温度（℃）、电量、错误码直接写 AppStorage；
    * - 阶段：工作中且当前温度 < 预设 → 加热中；工作中且已到温 → 制作中；否则无阶段；
    * - 计杯：上一帧工作中、本帧回到待机 → 记一杯（仅加热不计）。
    */
@@ -86,7 +87,6 @@ export class ControlVM {
       AppStorage.setOrCreate(ControlKeys.STATE, snapshot.state);
       AppStorage.setOrCreate(ControlKeys.CURRENT_TEMP_F, temperatureF);
       AppStorage.setOrCreate(DeviceKeys.BATTERY, snapshot.battery);
-      AppStorage.setOrCreate(DeviceKeys.CHARGING, snapshot.chargeState !== 0);
       AppStorage.setOrCreate(ControlKeys.ERROR_CODE, snapshot.errorCode);
       if (working) {
         ControlVM.lastWorkingMode = modeOfStoppingState(snapshot.state);

@@ -5,7 +5,7 @@ import { BleTransport, ScanListener } from './ble-transport';
  * 回环 Mock 传输：不碰蓝牙硬件，用于无设备环境下验证协议层。
  *
  * 行为：接收写入的帧 → 用 PcmFrameCodec 解析 → 按命令号回一条合法帧。
- * 设备状态回包按 A 级字节布局构造（电量/充电/温度/状态/错误码）。
+ * 设备状态回包按真机布局构造（电量/水温/状态/错误码）。
  */
 export class LoopbackBleTransport implements BleTransport {
   private scanListener: ScanListener | null = null;
@@ -74,7 +74,7 @@ export class LoopbackBleTransport implements BleTransport {
     }
     const command: number = request[4];
     if (command === 0x00) {
-      return LoopbackBleTransport.wrap(command, [0, 78, 0, 158, 0, 0]);
+      return LoopbackBleTransport.wrap(command, [0x01, 78, 0, 25, 0, 0]);
     }
     if (command === 0x15) {
       return LoopbackBleTransport.wrap(command, [100, 208, 140]);

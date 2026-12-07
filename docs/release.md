@@ -98,7 +98,7 @@ hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-
 | 2 | 扫描 | 只列出受支持机型；12s 内结束（真机已通过：实机广播名为工厂名 `Hi-t-1292G0_405A`，列表显示 `PCM03_405A`） | `HarmonyBleTransport.startScan`（**filters 必须传 null**，空数组会 401）+ `ble-scan-match` 四层匹配 |
 | 3 | 连接与握手 | 连接 + 服务发现 + MTU + 通知 + 时间戳握手全部通过（**真机 2026-12-06 验过**）：`7f 000c …04…` → `7e 0006 89 04 01` | `PcmLink.handshake`（0x7F + 普通校验和）；协议细节见 `AGENT.md` 第 7 节与 `docs/prototype.md` |
 | 4 | 读温度设置 | 控制页预设温度 = 设备实际值；范围 100–208℉ | `parseTempSetting` 字节 0/1/2 |
-| 5 | 状态轮询 | 每秒刷新电量/充电态/温度/工作状态/错误码 | `parseDeviceState` 下标 1–5 |
+| 5 | 状态轮询 | 每秒刷新电量/水温/工作状态/错误码（回包无充电态） | `parseDeviceState` 真机布局 |
 | 6 | 开始/停止 | 加热萃取 / 萃取 / 加热 三种模式启动正确，停止回待机 | `toPcmMode` 映射 + `0x02` 负载（**B：`[PcmMode, 开关]`**） |
 | 7 | 保存参数 | 写入后回读一致；不一致提示“操作失败” | `0x18` 负载顺序（**B：预浸/停顿/萃取/流速**）+ `SettingVM` 回读 |
 | 8 | 恢复默认 | `0x20/0x23/0x02/0x19/0x17` 序列被设备接受 | `PcmCommands.reset()` 6 字节 0 负载（**B**） |

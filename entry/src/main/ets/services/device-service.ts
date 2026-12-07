@@ -198,7 +198,7 @@ export class DeviceService {
       const device: BleScanDevice = used[index];
       const display: string = displayNameOf(device, matchScanDevice(device));
       // 电量在连接后才可信，这里用 -1 表示“未知”。
-      found.push(new DeviceInfo(device.id, display.length > 0 ? display : device.id, -1, false));
+      found.push(new DeviceInfo(device.id, display.length > 0 ? display : device.id, -1));
     }
     return found;
   }

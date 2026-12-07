@@ -3,7 +3,7 @@
  *
  * 页面里的装饰器必须写字面量键名（ArkTS 限制），字符串必须与这里保持一致：
  * - deviceListPhase / deviceListHasDevice / deviceListDeviceName
- * - deviceListConnected / deviceListBattery / deviceListCharging
+ * - deviceListConnected / deviceListBattery
  * - deviceListPending
  */
 export class DeviceKeys {
@@ -12,9 +12,11 @@ export class DeviceKeys {
   static readonly DEVICE_NAME: string = 'deviceListDeviceName';
   static readonly CONNECTED: string = 'deviceListConnected';
   static readonly BATTERY: string = 'deviceListBattery';
-  static readonly CHARGING: string = 'deviceListCharging';
   static readonly PENDING: string = 'deviceListPending';
-  /** 已添加设备列表（编码 `id|name|battery|charging;...`），支持多设备。 */
+  /**
+   * 已添加设备列表（编码 `id|name|battery|legacy;...`），支持多设备。
+   * 第 4 段是历史充电态字段：机型不回传充电态，固定写 0，解码时忽略。
+   */
   static readonly DEVICES: string = 'deviceListDevices';
   /** 设备列表增删时自增，用于根页面强制重建。 */
   static readonly REVISION: string = 'deviceListRevision';

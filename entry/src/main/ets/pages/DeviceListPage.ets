@@ -20,7 +20,6 @@ export struct DeviceListPage {
   @StorageProp('deviceListConnected') connected: boolean = false;
   @StorageProp('deviceConnectedId') connectedId: string = '';
   @StorageProp('deviceListBattery') battery: number = 0;
-  @StorageProp('deviceListCharging') charging: boolean = false;
   @StorageProp('deviceListPending') pending: number = PendingAction.NONE;
   @StorageProp('safeAreaTopPx') safeAreaTopPx: number = 0;
   @State private devices: DeviceInfo[] = [];
@@ -53,13 +52,6 @@ export struct DeviceListPage {
     }
     // -1 表示真实设备尚未上报电量（连接后才可信）。
     return device.battery < 0 ? -1 : Math.round(device.battery);
-  }
-
-  private chargingOf(device: DeviceInfo): boolean {
-    if (this.connected && this.connectedId === device.id) {
-      return this.charging;
-    }
-    return device.charging;
   }
 
   private isConnected(device: DeviceInfo): boolean {
@@ -231,7 +223,6 @@ export struct DeviceListPage {
             DeviceCard({
               deviceName: device.name,
               battery: this.batteryOf(device),
-              charging: this.chargingOf(device),
               connected: this.isConnected(device),
               busy: this.pending !== PendingAction.NONE,
               busyLabel: $r('app.string.disconnectingTitle'),

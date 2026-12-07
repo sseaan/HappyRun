@@ -65,13 +65,6 @@ export enum ProtocolMode {
   LEGACY = 4
 }
 
-/** 充电状态（A：ChargeState）。 */
-export enum ChargeState {
-  NO_CHARGING = 0,
-  CHARGING = 1,
-  CHARGING_FULL = 2
-}
-
 /** 一次扫描到的设备（不含平台字段）。 */
 export class BleScanDevice {
   readonly id: string;

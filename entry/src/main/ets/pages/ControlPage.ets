@@ -30,7 +30,6 @@ export struct ControlPage {
   @StorageProp('deviceListDeviceName') deviceName: string = '';
   @StorageProp('deviceListConnected') connected: boolean = false;
   @StorageProp('deviceListBattery') battery: number = 0;
-  @StorageProp('deviceListCharging') charging: boolean = false;
   @StorageProp('deviceListPending') pending: number = PendingAction.NONE;
   @StorageProp('paramsPresetTempF') presetF: number = 0;
   @StorageProp('paramsUnit') unit: number = TemperatureUnit.CELSIUS;
@@ -271,7 +270,6 @@ export struct ControlPage {
           Blank()
           BatteryRing({
             battery: Math.round(this.battery),
-            charging: this.charging,
             connected: this.connected
           })
         }

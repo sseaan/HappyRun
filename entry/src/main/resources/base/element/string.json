@@ -181,10 +181,6 @@
       "value": "电量"
     },
     {
-      "name": "batteryCharging",
-      "value": "充电中"
-    },
-    {
       "name": "percentUnit",
       "value": "%"
     },

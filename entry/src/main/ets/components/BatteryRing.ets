@@ -2,13 +2,12 @@ import { AppTheme } from '../common/AppTheme';
 import { AppConfig } from '../domain/app-config';
 
 /**
- * 电量圆环（截图逻辑：右上角圆环 + 闪电/百分比）。
- * 未连接时降透明；低电量用警示色。
+ * 电量圆环（截图逻辑：右上角圆环 + 百分比）。
+ * 未连接时降透明；低电量用警示色。设备回包不含充电态，不显示闪电。
  */
 @Component
 export struct BatteryRing {
   @Prop battery: number = 0;
-  @Prop charging: boolean = false;
   @Prop connected: boolean = true;
 
   private color(): ResourceColor {
@@ -27,19 +26,13 @@ export struct BatteryRing {
         .backgroundColor(AppTheme.GAUGE_TRACK)
         .style({ strokeWidth: AppTheme.BATTERY_RING_STROKE })
 
-      if (this.charging) {
-        SymbolGlyph($r('sys.symbol.bolt'))
-          .fontSize(AppTheme.ICON_SM)
-          .fontColor([this.color()])
-      } else {
-        Row() {
-          Text(Math.round(this.battery).toString())
-            .fontSize(AppTheme.FONT_TINY)
-            .fontColor(this.color())
-          Text($r('app.string.percentUnit'))
-            .fontSize(AppTheme.FONT_TINY)
-            .fontColor(this.color())
-        }
+      Row() {
+        Text(Math.round(this.battery).toString())
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(this.color())
+        Text($r('app.string.percentUnit'))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(this.color())
       }
     }
     .width(AppTheme.BATTERY_RING_SIZE)

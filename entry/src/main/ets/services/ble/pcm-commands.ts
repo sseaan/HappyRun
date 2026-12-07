@@ -66,22 +66,22 @@ export class PcmPacket {
   }
 }
 
-/** 设备状态回包（A：`_onGetDeviceState` 的字节下标 1–5）。 */
+/**
+ * 设备状态回包（真机实测 + 第三方 Web 控制器实现一致）。
+ *
+ * 注意：该回包**没有充电态字段**。首字节恒为 0x01，拔电/充电时都相同，
+ * 不能用作 ChargeState（早期实现据此显示“充电中”是错的）。
+ */
 export class PcmDeviceSnapshot {
+  /** 电量百分比（下标 1）。 */
   readonly battery: number;
-  readonly chargeState: number;
-  /** 设备上报的目标/预设温度（华氏，真机实测与 0x15 回包的预设值一致）。 */
-  readonly targetTempF: number;
-  /** 当前温度（**摄氏度**，真机实测：0x22 = 34℃。不能当华氏用）。 */
+  /** 当前水温（**摄氏度**，下标 3；真机实测 0x22 = 34℃）。 */
   readonly temperatureC: number;
   readonly state: number;
   readonly errorCode: number;
 
-  constructor(battery: number, chargeState: number, targetTempF: number, temperatureC: number,
-    state: number, errorCode: number) {
+  constructor(battery: number, temperatureC: number, state: number, errorCode: number) {
     this.battery = battery;
-    this.chargeState = chargeState;
-    this.targetTempF = targetTempF;
     this.temperatureC = temperatureC;
     this.state = state;
     this.errorCode = errorCode;
@@ -237,22 +237,22 @@ export class PcmCommands {
 
   // —— 解析类 ——
 
-  /** 设备状态：`[?, 电量, 充电态, 温度(℉), 工作状态, 错误码, …]`（A）。 */
   /**
-   * 设备状态回包（真机实测 `7e 00 0b c5 00 01 55 c4 22 00 00`）：
-   *   [0] 充电状态（1 = 充电中，官方 App 显示充电图标）
+   * 设备状态回包（真机实测 `7e 00 0b c5 00 01 55 c4 22 00 00`，
+   * 与第三方 Web 控制器 v1.2.0 的 `onData` 解析一致）：
+   *   [0] 固定 0x01（**不是充电态**：未充电与充电时都上报 0x01）
    *   [1] 电量百分比（0x55 = 85%）
-   *   [2] 目标/预设温度（0xc4 = 196℉，与 0x15 回包的 197℉ 同量级）
-   *   [3] 当前温度（**℃**，0x22 = 34）
+   *   [2] 机型相关字节（本机 0xc4，未用于界面；不解析为充电态）
+   *   [3] 当前水温（**℃**，0x22 = 34）
    *   [4] 工作状态（0 = 空闲/待机）
    *   [5] 错误码
+   * 回包没有可用的充电态字段，界面不得显示“充电中”。
    */
   static parseDeviceState(payload: number[]): PcmDeviceSnapshot | null {
     if (payload.length < 6) {
       return null;
     }
-    const chargeState: number = payload[0] <= 2 ? payload[0] : 0;
-    return new PcmDeviceSnapshot(payload[1], chargeState, payload[2], payload[3], payload[4], payload[5]);
+    return new PcmDeviceSnapshot(payload[1], payload[3], payload[4], payload[5]);
   }
 
   /** 温度设置：`[最低℉, 最高℉, 预设℉]`（A）。 */
