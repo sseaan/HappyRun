@@ -2,6 +2,7 @@ import { HdsNavDestination, HdsNavDestinationTitleMode } from '@kit.UIDesignKit'
 import { AppNav } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar, titleBarAction } from '../common/HdsTitleBar';
+import { CapsuleFill, GlassCapsule } from '../components/GlassCapsule';
 import { Bean, BeanRules } from '../domain/bean';
 import {
   CoffeeCategory,
@@ -16,6 +17,21 @@ import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
 const PRESET_CAFFEINE: number = 0;
 const PRESET_SUGAR: number = 1;
 const PRESET_CALORIES: number = 2;
+
+const INTAKE_CAFFEINE: number = 0;
+const INTAKE_SUGAR: number = 1;
+const INTAKE_CALORIES: number = 2;
+
+/** 分段控件统一的内边距（轨道与选中单元之间留出的空隙）。 */
+const SEGMENT_INSET: number = 2;
+/** 容量单位分段：两个等宽圆形单元；定宽才能给材质层定尺寸。 */
+const UNIT_CELL_WIDTH: number = 44;
+const UNIT_SEGMENT_WIDTH: number = UNIT_CELL_WIDTH * 2 + SEGMENT_INSET * 2;
+const UNIT_SEGMENT_HEIGHT: number = 40;
+/** 单元高度（圆形块，上下各留出内边距）。 */
+const UNIT_CELL_HEIGHT: number = UNIT_SEGMENT_HEIGHT - SEGMENT_INSET * 2;
+/** 冰/热分段单元高度（与容量单位同一套内边距）。 */
+const TEMP_CELL_HEIGHT: number = AppTheme.FIELD_HEIGHT - SEGMENT_INSET * 2;
 
 /**
  * 添加咖啡记录（二级页面）。
@@ -35,6 +51,8 @@ export struct CoffeeLogEditPage {
   @State private volumeText: string = '300';
   @State private volumeUnit: number = VolumeUnit.ML;
   @State private temperature: number = DrinkTemperature.HOT;
+  /** 冰/热轨道实测宽度：滑块要按一半宽度平移。 */
+  @State private tempTrackWidth: number = 0;
   @State private caffeineMg: number = 75;
   @State private sugarG: number = 0;
   @State private caloriesKcal: number = 190;
@@ -226,18 +244,129 @@ export struct CoffeeLogEditPage {
     return Number.isNaN(value) ? 0 : Math.max(0, value);
   }
 
+  /** 单位分段里选中块的下标（ml 在左、oz 在右）。 */
+  private unitIndex(): number {
+    return this.volumeUnit === VolumeUnit.ML ? 0 : 1;
+  }
+
+  /** 冰/热分段里选中块的下标（冰在左、热在右）。 */
+  private tempIndex(): number {
+    return this.temperature === DrinkTemperature.ICED ? 0 : 1;
+  }
+
+  /** 冰/热单元宽度：轨道宽度减去两侧内边距后二等分。 */
+  private tempCellWidth(): number {
+    const inner: number = this.tempTrackWidth - SEGMENT_INSET * 2;
+    return inner > 0 ? inner / 2 : 0;
+  }
+
+  private selectTemperature(value: number): void {
+    if (this.temperature === value) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      this.temperature = value;
+    });
+  }
+
   private switchVolumeUnit(unit: number): void {
     if (unit === this.volumeUnit) {
       return;
     }
     const ml: number = CoffeeLogRules.toMl(this.volumeValue(), this.volumeUnit);
-    this.volumeUnit = unit;
-    this.volumeText = `${CoffeeLogRules.toDisplayVolume(ml, unit)}`;
+    // 选中滑块滑动 + 数值换算一起补间。
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
+      this.volumeUnit = unit;
+      this.volumeText = `${CoffeeLogRules.toDisplayVolume(ml, unit)}`;
+    });
   }
 
-  private changeCaffeine(delta: number): void {
-    this.caffeineMg = Math.max(CoffeeLogRules.CAFFEINE_MIN,
-      Math.min(CoffeeLogRules.CAFFEINE_MAX, this.caffeineMg + delta));
+  private setIntake(kind: number, value: number): void {
+    const next: number = Math.max(this.intakeMin(kind), Math.min(this.intakeMax(kind), Math.round(value)));
+    if (kind === INTAKE_CAFFEINE) {
+      this.caffeineMg = next;
+    } else if (kind === INTAKE_SUGAR) {
+      this.sugarG = next;
+    } else {
+      this.caloriesKcal = next;
+    }
+  }
+
+  private intakeMin(kind: number): number {
+    return kind === INTAKE_CAFFEINE ? CoffeeLogRules.CAFFEINE_MIN : 0;
+  }
+
+  private intakeMax(kind: number): number {
+    if (kind === INTAKE_CAFFEINE) {
+      return CoffeeLogRules.CAFFEINE_MAX;
+    }
+    return kind === INTAKE_SUGAR ? CoffeeLogRules.SUGAR_MAX : CoffeeLogRules.CALORIES_MAX;
+  }
+
+  /** 步进档位：咖啡因 15mg、糖 5g、热量 25kcal。 */
+  private intakeStepSize(kind: number): number {
+    if (kind === INTAKE_CAFFEINE) {
+      return 15;
+    }
+    return kind === INTAKE_SUGAR ? 5 : 25;
+  }
+
+  private canStep(kind: number, delta: number): boolean {
+    const value: number = this.intakeValue(kind);
+    return delta < 0 ? value > this.intakeMin(kind) : value < this.intakeMax(kind);
+  }
+
+  private intakePresets(kind: number): number[] {
+    if (kind === INTAKE_CAFFEINE) {
+      return CoffeeLogRules.CAFFEINE_PRESETS;
+    }
+    return kind === INTAKE_SUGAR ? CoffeeLogRules.SUGAR_PRESETS : CoffeeLogRules.CALORIE_PRESETS;
+  }
+
+  private intakePresetKind(kind: number): number {
+    if (kind === INTAKE_CAFFEINE) {
+      return PRESET_CAFFEINE;
+    }
+    return kind === INTAKE_SUGAR ? PRESET_SUGAR : PRESET_CALORIES;
+  }
+
+  private intakeTitle(kind: number): Resource {
+    if (kind === INTAKE_CAFFEINE) {
+      return $r('app.string.coffeeLogCaffeine');
+    }
+    return kind === INTAKE_SUGAR ? $r('app.string.coffeeLogSugar') : $r('app.string.coffeeLogCalories');
+  }
+
+  /** 提示行：咖啡因/热量给当前品类的参考值，糖量给操作提示。 */
+  private intakeHint(kind: number): Resource {
+    if (kind === INTAKE_SUGAR) {
+      return $r('app.string.coffeeLogSugarHint');
+    }
+    if (kind === INTAKE_CAFFEINE) {
+      return $r('app.string.coffeeLogReference', CoffeeLogRules.caffeineReference(this.category), 'mg');
+    }
+    return $r('app.string.coffeeLogReference', CoffeeLogRules.caloriesReference(this.category), 'kcal');
+  }
+
+  /** 摄入量数值必须在 Builder 内读取（参数化 @Builder 按值传递，实参是快照）。 */
+  private intakeValue(kind: number): number {
+    if (kind === INTAKE_CAFFEINE) {
+      return this.caffeineMg;
+    }
+    if (kind === INTAKE_SUGAR) {
+      return this.sugarG;
+    }
+    return this.caloriesKcal;
+  }
+
+  private intakeUnit(kind: number): string {
+    if (kind === INTAKE_CAFFEINE) {
+      return 'mg';
+    }
+    if (kind === INTAKE_SUGAR) {
+      return 'g';
+    }
+    return 'kcal';
   }
 
   private sugarLabel(value: number): ResourceStr {
@@ -409,183 +538,107 @@ export struct CoffeeLogEditPage {
   presetChip(kind: number, value: number) {
     Text(this.presetLabel(kind, value))
       .fontSize(AppTheme.FONT_CAPTION)
-      .fontColor(this.isPreset(kind, value) ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+      .fontColor(this.isPreset(kind, value) ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
+      .fontWeight(this.isPreset(kind, value) ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
       .height(32)
       .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
-      .backgroundColor(this.isPreset(kind, value) ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
+      .backgroundColor(this.isPreset(kind, value) ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
       .borderRadius(16)
+      .border({
+        width: this.isPreset(kind, value) ? 1 : 0,
+        color: AppTheme.ACCENT
+      })
       .margin({ right: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
       .textAlign(TextAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
       .onClick(() => {
         this.selectPreset(kind, value);
       })
   }
 
   @Builder
-  stepButton(icon: Resource, enabled: boolean, delta: number) {
+  stepButton(kind: number, delta: number) {
     Stack() {
-      SymbolGlyph(icon)
+      SymbolGlyph(delta < 0 ? $r('sys.symbol.minus') : $r('sys.symbol.plus'))
         .fontSize(AppTheme.ICON_MD)
-        .fontColor([enabled ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_TERTIARY])
+        .fontColor([this.canStep(kind, delta) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_TERTIARY])
     }
     .width(AppTheme.MIN_TOUCH)
     .height(AppTheme.MIN_TOUCH)
     .borderRadius(AppTheme.MIN_TOUCH / 2)
     .backgroundColor(AppTheme.GAUGE_TRACK)
-    .opacity(enabled ? 1 : 0.5)
-    .enabled(enabled)
+    .opacity(this.canStep(kind, delta) ? 1 : 0.4)
+    .enabled(this.canStep(kind, delta))
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
     .onClick(() => {
-      if (enabled) {
-        this.changeCaffeine(delta);
+      if (this.canStep(kind, delta)) {
+        this.setIntake(kind, this.intakeValue(kind) + delta);
       }
     })
   }
 
+  /** 三张摄入卡共用的标题行：左侧标题，右侧当前数值 + 单位。 */
   @Builder
-  intakeCardHeader(title: Resource, value: string, unit: string) {
+  intakeCardHeader(kind: number) {
     Row({ space: AppTheme.SPACE_XS }) {
-      Text(title)
+      Text(this.intakeTitle(kind))
         .fontSize(AppTheme.FONT_TITLE)
         .fontWeight(AppTheme.WEIGHT_MEDIUM)
         .fontColor(AppTheme.TEXT_PRIMARY)
       Blank()
-      Text(value)
-        .fontSize(AppTheme.FONT_HEADING)
+      Text(`${Math.round(this.intakeValue(kind))}`)
+        .fontSize(AppTheme.FONT_DISPLAY)
         .fontWeight(AppTheme.WEIGHT_BOLD)
         .fontColor(AppTheme.ACCENT)
-      Text(unit)
+      Text(this.intakeUnit(kind))
         .fontSize(AppTheme.FONT_CAPTION)
         .fontColor(AppTheme.TEXT_TERTIARY)
-        .padding({ bottom: 2 })
+        .padding({ bottom: AppTheme.SPACE_XS })
     }
     .width('100%')
     .alignItems(VerticalAlign.Bottom)
   }
 
+  /** 步进 + 滑块：三张卡片同构，滑块左右各一个步进按钮。 */
   @Builder
-  caffeineCard() {
-    Column({ space: AppTheme.SPACE_MD }) {
-      this.intakeCardHeader($r('app.string.coffeeLogCaffeine'),
-        `${Math.round(this.caffeineMg)}`, 'mg')
-      Row({ space: AppTheme.SPACE_MD }) {
-        this.stepButton($r('sys.symbol.minus'), this.caffeineMg > CoffeeLogRules.CAFFEINE_MIN, -15)
-        Text($r('app.string.coffeeLogCaffeineHint'))
-          .fontSize(AppTheme.FONT_TINY)
-          .fontColor(AppTheme.TEXT_TERTIARY)
-          .textAlign(TextAlign.Center)
-          .layoutWeight(1)
-        this.stepButton($r('sys.symbol.plus'), this.caffeineMg < CoffeeLogRules.CAFFEINE_MAX, 15)
-      }
-      .width('100%')
-
-      Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(CoffeeLogRules.CAFFEINE_PRESETS, (value: number) => {
-          this.presetChip(PRESET_CAFFEINE, value)
-        }, (value: number) => `caffeine-${value}`)
-      }
-      .width('100%')
-      .margin({ bottom: -AppTheme.SPACE_SM })
-
+  intakeSliderRow(kind: number) {
+    Row({ space: AppTheme.SPACE_SM }) {
+      this.stepButton(kind, -this.intakeStepSize(kind))
       Slider({
-        value: this.caffeineMg,
-        min: CoffeeLogRules.CAFFEINE_MIN,
-        max: CoffeeLogRules.CAFFEINE_MAX,
+        value: this.intakeValue(kind),
+        min: this.intakeMin(kind),
+        max: this.intakeMax(kind),
         step: 1,
         style: SliderStyle.OutSet
       })
-        .width('100%')
+        .layoutWeight(1)
         .selectedColor(AppTheme.ACCENT)
         .trackColor(AppTheme.GAUGE_TRACK)
         .blockColor(AppTheme.ACCENT)
         .onChange((value: number) => {
-          this.caffeineMg = Math.round(value);
+          this.setIntake(kind, Math.round(value));
         })
-
-      Text($r('app.string.coffeeLogReference',
-        CoffeeLogRules.caffeineReference(this.category), 'mg'))
-        .fontSize(AppTheme.FONT_TINY)
-        .fontColor(AppTheme.TEXT_TERTIARY)
-        .width('100%')
+      this.stepButton(kind, this.intakeStepSize(kind))
     }
     .width('100%')
-    .padding(AppTheme.CARD_PADDING)
-    .backgroundColor(AppTheme.CARD_BG)
-    .borderRadius(AppTheme.CARD_RADIUS)
-    .alignItems(HorizontalAlign.Start)
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
-  sugarCard() {
+  intakeCard(kind: number) {
     Column({ space: AppTheme.SPACE_MD }) {
-      this.intakeCardHeader($r('app.string.coffeeLogSugar'),
-        `${Math.round(this.sugarG)}`, 'g')
+      this.intakeCardHeader(kind)
+      this.intakeSliderRow(kind)
 
       Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(CoffeeLogRules.SUGAR_PRESETS, (value: number) => {
-          this.presetChip(PRESET_SUGAR, value)
-        }, (value: number) => `sugar-${value}`)
+        ForEach(this.intakePresets(kind), (value: number) => {
+          this.presetChip(this.intakePresetKind(kind), value)
+        }, (value: number) => `preset-${kind}-${value}`)
       }
       .width('100%')
       .margin({ bottom: -AppTheme.SPACE_SM })
 
-      Slider({
-        value: this.sugarG,
-        min: 0,
-        max: CoffeeLogRules.SUGAR_MAX,
-        step: 1,
-        style: SliderStyle.OutSet
-      })
-        .width('100%')
-        .selectedColor(AppTheme.ACCENT)
-        .trackColor(AppTheme.GAUGE_TRACK)
-        .blockColor(AppTheme.ACCENT)
-        .onChange((value: number) => {
-          this.sugarG = Math.round(value);
-        })
-
-      Text($r('app.string.coffeeLogSugarHint'))
-        .fontSize(AppTheme.FONT_TINY)
-        .fontColor(AppTheme.TEXT_TERTIARY)
-        .width('100%')
-    }
-    .width('100%')
-    .padding(AppTheme.CARD_PADDING)
-    .backgroundColor(AppTheme.CARD_BG)
-    .borderRadius(AppTheme.CARD_RADIUS)
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  caloriesCard() {
-    Column({ space: AppTheme.SPACE_MD }) {
-      this.intakeCardHeader($r('app.string.coffeeLogCalories'),
-        `${Math.round(this.caloriesKcal)}`, 'kcal')
-
-      Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(CoffeeLogRules.CALORIE_PRESETS, (value: number) => {
-          this.presetChip(PRESET_CALORIES, value)
-        }, (value: number) => `calorie-${value}`)
-      }
-      .width('100%')
-      .margin({ bottom: -AppTheme.SPACE_SM })
-
-      Slider({
-        value: this.caloriesKcal,
-        min: 0,
-        max: CoffeeLogRules.CALORIES_MAX,
-        step: 1,
-        style: SliderStyle.OutSet
-      })
-        .width('100%')
-        .selectedColor(AppTheme.ACCENT)
-        .trackColor(AppTheme.GAUGE_TRACK)
-        .blockColor(AppTheme.ACCENT)
-        .onChange((value: number) => {
-          this.caloriesKcal = Math.round(value);
-        })
-
-      Text($r('app.string.coffeeLogReference',
-        CoffeeLogRules.caloriesReference(this.category), 'kcal'))
+      Text(this.intakeHint(kind))
         .fontSize(AppTheme.FONT_TINY)
         .fontColor(AppTheme.TEXT_TERTIARY)
         .width('100%')
@@ -720,81 +773,112 @@ export struct CoffeeLogEditPage {
           .onChange((text: string) => {
             this.volumeText = text;
           })
-        Row() {
-          Text($r('app.string.volumeMlUnit'))
-            .fontSize(AppTheme.FONT_CAPTION)
-            .fontColor(this.volumeUnit === VolumeUnit.ML ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
-            .height(36)
-            .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
-            .backgroundColor(this.volumeUnit === VolumeUnit.ML ? AppTheme.ACCENT : Color.Transparent)
-            .borderRadius(18)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.switchVolumeUnit(VolumeUnit.ML);
-            })
-          Text($r('app.string.volumeOzUnit'))
-            .fontSize(AppTheme.FONT_CAPTION)
-            .fontColor(this.volumeUnit === VolumeUnit.OZ ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
-            .height(36)
-            .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
-            .backgroundColor(this.volumeUnit === VolumeUnit.OZ ? AppTheme.ACCENT : Color.Transparent)
-            .borderRadius(18)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              this.switchVolumeUnit(VolumeUnit.OZ);
-            })
+        GlassCapsule({
+          fixedWidth: UNIT_SEGMENT_WIDTH,
+          capsuleHeight: UNIT_SEGMENT_HEIGHT,
+          capsuleRadius: UNIT_SEGMENT_HEIGHT / 2,
+          capsuleFill: CapsuleFill.Track
+        }) {
+          Stack({ alignContent: Alignment.Start }) {
+            // 选中滑块：位移由 unitIndex() 决定，切换时 animateTo 平移（同豆仓视图分段）。
+            Row()
+              .width(UNIT_CELL_WIDTH)
+              .height(UNIT_CELL_HEIGHT)
+              .borderRadius(UNIT_CELL_HEIGHT / 2)
+              .backgroundColor(AppTheme.ACCENT)
+              .offset({ x: SEGMENT_INSET + this.unitIndex() * UNIT_CELL_WIDTH })
+
+            Row() {
+              Text($r('app.string.volumeMlUnit'))
+                .fontSize(AppTheme.FONT_BODY)
+                .fontWeight(this.volumeUnit === VolumeUnit.ML ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+                .fontColor(this.volumeUnit === VolumeUnit.ML ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+                .width(UNIT_CELL_WIDTH)
+                .height(UNIT_CELL_HEIGHT)
+                .textAlign(TextAlign.Center)
+                .onClick(() => {
+                  this.switchVolumeUnit(VolumeUnit.ML);
+                })
+              Text($r('app.string.volumeOzUnit'))
+                .fontSize(AppTheme.FONT_BODY)
+                .fontWeight(this.volumeUnit === VolumeUnit.OZ ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+                .fontColor(this.volumeUnit === VolumeUnit.OZ ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+                .width(UNIT_CELL_WIDTH)
+                .height(UNIT_CELL_HEIGHT)
+                .textAlign(TextAlign.Center)
+                .onClick(() => {
+                  this.switchVolumeUnit(VolumeUnit.OZ);
+                })
+            }
+            .padding(SEGMENT_INSET)
+          }
+          .width('100%')
+          .height('100%')
         }
-        .padding(2)
-        .backgroundColor(AppTheme.GAUGE_TRACK)
-        .borderRadius(20)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Row({ space: AppTheme.SPACE_SM }) {
-        Row({ space: AppTheme.SPACE_XS }) {
-          SymbolGlyph($r('sys.symbol.snowflake'))
-            .fontSize(AppTheme.ICON_SM)
-            .fontColor([this.temperature === DrinkTemperature.ICED ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY])
-          Text($r('app.string.coffeeLogIced'))
-            .fontSize(AppTheme.FONT_BODY)
-            .fontColor(this.temperature === DrinkTemperature.ICED ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
-        }
-        .layoutWeight(1)
-        .height(AppTheme.FIELD_HEIGHT)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.temperature === DrinkTemperature.ICED ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
-        .borderRadius(AppTheme.ROW_RADIUS)
-        .border({
-          width: this.temperature === DrinkTemperature.ICED ? 1 : 0,
-          color: AppTheme.ACCENT
-        })
-        .onClick(() => {
-          this.temperature = DrinkTemperature.ICED;
-        })
+      // 冰 / 热：同一条胶囊轨道里的两个等分单元，选中态是实底圆形块，与容量单位同一种语感。
+      GlassCapsule({
+        capsuleHeight: AppTheme.FIELD_HEIGHT,
+        capsuleRadius: AppTheme.FIELD_HEIGHT / 2,
+        capsuleFill: CapsuleFill.Track
+      }) {
+        Stack({ alignContent: Alignment.Start }) {
+          // 选中滑块：宽度取轨道一半，位移按 tempIndex() 平移。
+          Row()
+            .width(this.tempCellWidth())
+            .height(TEMP_CELL_HEIGHT)
+            .borderRadius(TEMP_CELL_HEIGHT / 2)
+            .backgroundColor(AppTheme.ACCENT)
+            .offset({ x: SEGMENT_INSET + this.tempIndex() * this.tempCellWidth() })
 
-        Row({ space: AppTheme.SPACE_XS }) {
-          SymbolGlyph($r('sys.symbol.flame'))
-            .fontSize(AppTheme.ICON_SM)
-            .fontColor([this.temperature === DrinkTemperature.HOT ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY])
-          Text($r('app.string.coffeeLogHot'))
-            .fontSize(AppTheme.FONT_BODY)
-            .fontColor(this.temperature === DrinkTemperature.HOT ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
+          Row() {
+            Row({ space: AppTheme.SPACE_XS }) {
+              SymbolGlyph($r('sys.symbol.snowflake'))
+                .fontSize(AppTheme.ICON_SM)
+                .fontColor([this.temperature === DrinkTemperature.ICED ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY])
+              Text($r('app.string.coffeeLogIced'))
+                .fontSize(AppTheme.FONT_BODY)
+                .fontWeight(this.temperature === DrinkTemperature.ICED ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+                .fontColor(this.temperature === DrinkTemperature.ICED ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+            }
+            .layoutWeight(1)
+            .height(TEMP_CELL_HEIGHT)
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => {
+              this.selectTemperature(DrinkTemperature.ICED);
+            })
+
+            Row({ space: AppTheme.SPACE_XS }) {
+              SymbolGlyph($r('sys.symbol.flame'))
+                .fontSize(AppTheme.ICON_SM)
+                .fontColor([this.temperature === DrinkTemperature.HOT ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY])
+              Text($r('app.string.coffeeLogHot'))
+                .fontSize(AppTheme.FONT_BODY)
+                .fontWeight(this.temperature === DrinkTemperature.HOT ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+                .fontColor(this.temperature === DrinkTemperature.HOT ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+            }
+            .layoutWeight(1)
+            .height(TEMP_CELL_HEIGHT)
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => {
+              this.selectTemperature(DrinkTemperature.HOT);
+            })
+          }
+          .width('100%')
+          .height('100%')
         }
-        .layoutWeight(1)
-        .height(AppTheme.FIELD_HEIGHT)
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.temperature === DrinkTemperature.HOT ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
-        .borderRadius(AppTheme.ROW_RADIUS)
-        .border({
-          width: this.temperature === DrinkTemperature.HOT ? 1 : 0,
-          color: AppTheme.ACCENT
-        })
-        .onClick(() => {
-          this.temperature = DrinkTemperature.HOT;
+        .width('100%')
+        .height('100%')
+        .onAreaChange((oldArea: Area, newArea: Area) => {
+          const width: number = Number(newArea.width);
+          if (Number.isFinite(width) && width > 0 && width !== this.tempTrackWidth) {
+            this.tempTrackWidth = width;
+          }
         })
       }
-      .width('100%')
     }
     .width('100%')
     .padding(AppTheme.CARD_PADDING)
@@ -967,9 +1051,9 @@ export struct CoffeeLogEditPage {
           Column({ space: AppTheme.SPACE_MD }) {
             this.timeCard()
             this.categoryCard()
-            this.caffeineCard()
-            this.sugarCard()
-            this.caloriesCard()
+            this.intakeCard(INTAKE_CAFFEINE)
+            this.intakeCard(INTAKE_SUGAR)
+            this.intakeCard(INTAKE_CALORIES)
             this.optionalCard()
           }
           .width('100%')
