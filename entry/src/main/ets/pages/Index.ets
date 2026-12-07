@@ -2,7 +2,6 @@ import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { AppRoutes, AppNav } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar } from '../common/HdsTitleBar';
-import { MaterialPolicy } from '../common/MaterialPolicy';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { ConnectVM } from '../viewmodels/ConnectVM';
 import { ControlVM } from '../viewmodels/ControlVM';
@@ -43,6 +42,8 @@ import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
 struct Index {
   private stack: NavPathStack = new NavPathStack();
   private swiperController: SwiperController = new SwiperController();
+  /** Swiper 实际停留的下标：只有外部切页才驱动 changeIndex，避免拖动后又被补一次动画。 */
+  private swiperIndex: number = ShellTab.DEVICES;
   @StorageProp('shellTab') @Watch('onTabChanged') tab: number = ShellTab.DEVICES;
   @StorageProp('addSheetMode') @Watch('onSheetMode') sheetMode: number = AddSheetMode.NONE;
   /** 自定义底部卡片是否显示。 */
@@ -52,8 +53,12 @@ struct Index {
     this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
   }
 
-  /** 外部切换 tab（记录页/健康管理、清理设置）时同步根 Tabs。 */
+  /** 外部切换 tab（记录页/健康管理、清理设置）时同步根 Swiper；底栏点击也只走这一条路。 */
   onTabChanged(): void {
+    if (this.tab === this.swiperIndex) {
+      return;
+    }
+    this.swiperIndex = this.tab;
     this.swiperController.changeIndex(this.tab, true);
   }
 
@@ -63,7 +68,6 @@ struct Index {
   }
 
   aboutToAppear(): void {
-    AppStorage.setOrCreate(MaterialPolicy.KEY_ENABLED, MaterialPolicy.enabled());
     DeviceListVM.init();
     ConnectVM.init();
     DeviceParamsVM.init();
@@ -76,6 +80,7 @@ struct Index {
     AppointmentVM.init();
     AppointmentVM.startWatch();
     AppNav.attach(this.stack);
+    this.swiperIndex = this.tab;
     this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
   }
 
@@ -282,14 +287,15 @@ struct Index {
         .width('100%')
         .height('100%')
         .onChange((index: number) => {
+          this.swiperIndex = index;
           ShellVM.select(index);
         })
 
         FloatingTabBar({
           selected: this.tab,
           onSelect: (index: number) => {
+            // 只改选中态：切页统一由 onTabChanged 驱动，不得在此再调 changeIndex。
             ShellVM.select(index);
-            this.swiperController.changeIndex(index, true);
           },
           onAdd: () => {
             AddSheetVM.openMenu();

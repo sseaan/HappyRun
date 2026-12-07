@@ -57,7 +57,7 @@ export struct FloatingTabBar {
   }
 
   build() {
-    Row({ space: AppTheme.SPACE_SM }) {
+    Row() {
       Stack() {
         if (deviceInfo.apiAvailable('26.0.0')) {
           if (this.materialOn()) {
@@ -84,7 +84,6 @@ export struct FloatingTabBar {
       .layoutWeight(1)
       .height(AppTheme.TAB_BAR_HEIGHT)
       .borderRadius(AppTheme.TAB_BAR_RADIUS)
-      .clip(true)
       .backgroundColor(this.materialOn() ? Color.Transparent : AppTheme.CARD_BG)
       .border({
         width: this.materialOn() ? 0 : AppTheme.FALLBACK_BORDER_WIDTH,
@@ -115,6 +114,8 @@ export struct FloatingTabBar {
       }
       .width(AppTheme.TAB_BAR_HEIGHT)
       .height(AppTheme.TAB_BAR_HEIGHT)
+      // 显式间距：不依赖 Row({ space })，避免胶囊吃掉间隙后与加号叠在一起。
+      .margin({ left: AppTheme.SPACE_SM })
       .borderRadius(AppTheme.TAB_BAR_HEIGHT / 2)
       .backgroundColor(this.materialOn() ? Color.Transparent : AppTheme.CARD_BG)
       .border({
