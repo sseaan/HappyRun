@@ -236,28 +236,26 @@ export class BeanRules {
     return Math.max(0, BeanRules.dayDiff(date, now));
   }
 
-  static stageOf(bean: Bean, now: Date): number {
-    return BeanRules.stageOfFields(bean.roastDate, bean.restDays, bean.peakDays, now);
-  }
 
-  /** 只依赖三个字段的版本，供表单预览与时间条组件复用。 */
-  static stageOfFields(roastDate: string, restDays: number, peakDays: number, now: Date): number {
-    const age: number = BeanRules.ageDays(roastDate, now);
-    if (age < restDays) {
-      return BeanStage.RESTING;
-    }
-    if (age < restDays + peakDays) {
-      return BeanStage.PEAK;
-    }
-    return BeanStage.DECLINED;
-  }
-
-  /** 存放状态对熟成速度的影响：冷冻≈暂停，已开封常温×1.5。 */
-  static maturationFactor(bean: Bean): number {
-    if (bean.storageRefrigerated) {
+  /** 存放状态对熟成速度的影响：冷冻≈暂停(×0.1)，已开封常温×1.5，未开封×1.0。 */
+  static maturationFactorOf(opened: boolean, refrigerated: boolean): number {
+    if (refrigerated) {
       return 0.1;
     }
-    return bean.storageOpened ? 1.5 : 1.0;
+    return opened ? 1.5 : 1.0;
+  }
+
+  static maturationFactor(bean: Bean): number {
+    return BeanRules.maturationFactorOf(bean.storageOpened, bean.storageRefrigerated);
+  }
+
+  /** 倍率文案（`0.1` / `1.0` / `1.5`），页面统一用它拼「×0.1」胶囊。 */
+  static maturationFactorText(opened: boolean, refrigerated: boolean): string {
+    const factor: number = BeanRules.maturationFactorOf(opened, refrigerated);
+    if (factor === 0.1) {
+      return '0.1';
+    }
+    return factor === 1.5 ? '1.5' : '1.0';
   }
 
   /** 等效熟成天数（烘焙后实际天数 × 存放状态系数）。 */
@@ -267,8 +265,7 @@ export class BeanRules {
 
   static effectiveAgeDaysOfFields(roastDate: string, opened: boolean, refrigerated: boolean,
     now: Date): number {
-    const factor: number = refrigerated ? 0.1 : (opened ? 1.5 : 1.0);
-    return BeanRules.ageDays(roastDate, now) * factor;
+    return BeanRules.ageDays(roastDate, now) * BeanRules.maturationFactorOf(opened, refrigerated);
   }
 
   static effectiveStageOf(bean: Bean, now: Date): number {
@@ -278,8 +275,7 @@ export class BeanRules {
 
   static effectiveStageOfFields(roastDate: string, restDays: number, peakDays: number,
     opened: boolean, refrigerated: boolean, now: Date): number {
-    const factor: number = refrigerated ? 0.1 : (opened ? 1.5 : 1.0);
-    const age: number = BeanRules.ageDays(roastDate, now) * factor;
+    const age: number = BeanRules.ageDays(roastDate, now) * BeanRules.maturationFactorOf(opened, refrigerated);
     if (age < restDays) {
       return BeanStage.RESTING;
     }
@@ -297,34 +293,12 @@ export class BeanRules {
     return bean.restDays + bean.peakDays - BeanRules.effectiveAgeDays(bean, now);
   }
 
-  /** 等效进度（0–100），用于熟成进度条/圆环。 */
-  static effectiveProgress(bean: Bean, now: Date): number {
-    return BeanRules.effectiveProgressOfFields(bean.roastDate, bean.restDays, bean.peakDays,
-      bean.storageOpened, bean.storageRefrigerated, now);
-  }
 
   static effectiveProgressOfFields(roastDate: string, restDays: number, peakDays: number,
     opened: boolean, refrigerated: boolean, now: Date): number {
     const total: number = Math.max(1, restDays + Math.max(1, peakDays) + BeanRules.DECLINE_DAYS);
     const age: number = BeanRules.effectiveAgeDaysOfFields(roastDate, opened, refrigerated, now);
     return Math.min(100, Math.max(0, age * 100 / total));
-  }
-
-  /** 距离养豆结束 / 赏味期结束还有几天（衰退期为负值）。 */
-  static daysToPeakEnd(bean: Bean, now: Date): number {
-    return BeanRules.daysToPeakEndOf(bean.roastDate, bean.restDays, bean.peakDays, now);
-  }
-
-  static daysToPeakEndOf(roastDate: string, restDays: number, peakDays: number, now: Date): number {
-    return restDays + peakDays - BeanRules.ageDays(roastDate, now);
-  }
-
-  static daysToRestEnd(bean: Bean, now: Date): number {
-    return BeanRules.daysToRestEndOf(bean.roastDate, bean.restDays, now);
-  }
-
-  static daysToRestEndOf(roastDate: string, restDays: number, now: Date): number {
-    return restDays - BeanRules.ageDays(roastDate, now);
   }
 
   /** 克价（元/克）；克数无效时返回 0。 */
@@ -340,13 +314,6 @@ export class BeanRules {
     return Math.max(0, Math.min(bean.grams, bean.remainGrams));
   }
 
-  /** 剩余比例 0–1；总量为 0 时返回 0。 */
-  static remainRatio(bean: Bean): number {
-    if (bean.grams <= 0) {
-      return 0;
-    }
-    return BeanRules.remainOf(bean) / bean.grams;
-  }
 
   static pricePerGramOf(grams: number, price: number): number {
     if (grams <= 0 || price < 0) {
@@ -355,10 +322,6 @@ export class BeanRules {
     return price / grams;
   }
 
-  /** 三段权重与进度；所有输入都做过保护，页面可直接用于布局。 */
-  static timelineOf(bean: Bean, now: Date): BeanTimeline {
-    return BeanRules.timelineOfFields(bean.roastDate, bean.restDays, bean.peakDays, now);
-  }
 
   static timelineOfFields(roastDate: string, restDays: number, peakDays: number, now: Date): BeanTimeline {
     const restWeight: number = Math.max(0, Math.round(restDays));
