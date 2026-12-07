@@ -1,5 +1,5 @@
 import { ble, access, constant } from '@kit.ConnectivityKit';
-import { BusinessError } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { ConnectFailure } from '../../domain/device-state';
 import { AdvInfo, parseAdvData } from './ble-adv';
 import { BleConstants, BleScanDevice } from './ble-constants';
@@ -151,7 +151,11 @@ export class HarmonyBleTransport implements BleTransport {
       phyType: ble.PhyType.PHY_LE_ALL_SUPPORTED,
       reportMode: ble.ScanReportMode.NORMAL
     };
-    options.isExtended = extended;
+    // `isExtended` 自 API 26 起提供，兼容基线是 6.1.0(23)：低版本设备不设置该字段，
+    // 否则低版本会直接报参数错误（真机上相当于丢掉整个扫描）。
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      options.isExtended = extended;
+    }
     return options;
   }
 
