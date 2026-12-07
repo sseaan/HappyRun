@@ -1,10 +1,11 @@
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme, alphaColor } from '../common/AppTheme';
-import { Bean, BeanRules, BeanStage, RoastLevel, StorageEvent } from '../domain/bean';
+import { Bean, BeanRules, RoastLevel, StorageEvent } from '../domain/bean';
 import { BeanVM } from '../viewmodels/BeanVM';
 import { BeanImageService } from '../services/bean-image';
 import { BeanStageBar } from '../components/BeanStageBar';
+import { CapsuleFill, GlassCapsule } from '../components/GlassCapsule';
 
 /**
  * 豆子详情（原样式）。
@@ -164,6 +165,10 @@ export struct BeanDetailPage {
         fontColor: AppTheme.ERROR,
         action: () => {
           if (BeanVM.remove(bean.id)) {
+            // 豆子删除成功后同步清理沙箱内的图片，避免遗留孤儿文件。
+            if (bean.imageUri.length > 0) {
+              BeanImageService.remove(bean.imageUri);
+            }
             this.toast($r('app.string.beanDeleted'));
             AppNav.back();
           }
@@ -174,37 +179,48 @@ export struct BeanDetailPage {
 
   @Builder
   backButton() {
-    Stack() {
-      SymbolGlyph($r('sys.symbol.chevron_left'))
-        .fontSize(AppTheme.ICON_MD)
-        .fontColor([AppTheme.TEXT_PRIMARY])
+    // 图片上的圆形按钮：沉浸光感材质承载（docs/design.md 3.4），不可用时半透明白 + 发丝亮边。
+    GlassCapsule({
+      fixedWidth: AppTheme.MIN_TOUCH,
+      capsuleHeight: AppTheme.MIN_TOUCH,
+      capsuleRadius: AppTheme.MIN_TOUCH / 2,
+      capsuleFill: CapsuleFill.OnImage,
+      floating: true
+    }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.chevron_left'))
+          .fontSize(AppTheme.ICON_MD)
+          .fontColor([AppTheme.TEXT_PRIMARY])
+      }
+      .width('100%')
+      .height('100%')
+      .accessibilityText($r('app.string.backTitle'))
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
+      .onClick(() => {
+        AppNav.back();
+      })
     }
-    .width(AppTheme.MIN_TOUCH)
-    .height(AppTheme.MIN_TOUCH)
-    .borderRadius(AppTheme.MIN_TOUCH / 2)
-    .backgroundColor(AppTheme.CARD_BG)
-    .shadow({ radius: 8, color: alphaColor('#000000', 0.12), offsetY: 2 })
-    .accessibilityText($r('app.string.backTitle'))
-    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
-    .onClick(() => {
-      AppNav.back();
-    })
   }
 
   @Builder
   menuButton(bean: Bean) {
-    Stack() {
-      SymbolGlyph($r('sys.symbol.more'))
-        .fontSize(AppTheme.ICON_MD)
-        .fontColor([AppTheme.TEXT_PRIMARY])
+    GlassCapsule({
+      fixedWidth: AppTheme.MIN_TOUCH,
+      capsuleHeight: AppTheme.MIN_TOUCH,
+      capsuleRadius: AppTheme.MIN_TOUCH / 2,
+      capsuleFill: CapsuleFill.OnImage,
+      floating: true
+    }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.more'))
+          .fontSize(AppTheme.ICON_MD)
+          .fontColor([AppTheme.TEXT_PRIMARY])
+      }
+      .width('100%')
+      .height('100%')
+      .accessibilityText($r('app.string.beanDetailInfo'))
+      .bindMenu(this.menuItems(bean))
     }
-    .width(AppTheme.MIN_TOUCH)
-    .height(AppTheme.MIN_TOUCH)
-    .borderRadius(AppTheme.MIN_TOUCH / 2)
-    .backgroundColor(AppTheme.CARD_BG)
-    .shadow({ radius: 8, color: alphaColor('#000000', 0.12), offsetY: 2 })
-    .accessibilityText($r('app.string.beanDetailInfo'))
-    .bindMenu(this.menuItems(bean))
   }
 
   @Builder
@@ -443,8 +459,24 @@ export struct BeanDetailPage {
           .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 2, bottom: 2 })
           .backgroundColor(bean.storageRefrigerated ? AppTheme.PEAK_SOFT : AppTheme.GAUGE_TRACK)
           .borderRadius(AppTheme.SPACE_SM)
+        // 熟成倍率（真实生效的折算系数）。
+        Text($r('app.string.beanMaturationFactor',
+          BeanRules.maturationFactorText(bean.storageOpened, bean.storageRefrigerated)))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(BeanRules.maturationFactorOf(bean.storageOpened, bean.storageRefrigerated) !== 1
+            ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
+          .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 2, bottom: 2 })
+          .backgroundColor(BeanRules.maturationFactorOf(bean.storageOpened, bean.storageRefrigerated) !== 1
+            ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
+          .borderRadius(AppTheme.SPACE_SM)
       }
       .width('100%')
+
+      Text($r('app.string.beanMaturationFactorHint'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+        .width('100%')
 
       Text($r('app.string.beanStorageTimeline'))
         .fontSize(AppTheme.FONT_CAPTION)
