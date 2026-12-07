@@ -19,6 +19,11 @@ const OPTION_CATEGORY: number = 0;
 const OPTION_COMPOSITION: number = 1;
 const OPTION_ROAST: number = 2;
 const OPTION_PROCESS: number = 3;
+const OPTION_STORAGE_OPENED: number = 4;
+const OPTION_STORAGE_REFRIGERATED: number = 5;
+
+const STORAGE_OFF: number = 0;
+const STORAGE_ON: number = 1;
 
 const FIELD_NAME: number = 1;
 const FIELD_GRAMS: number = 2;
@@ -232,6 +237,40 @@ export struct BeanEditPage {
     return $r('app.string.processOther');
   }
 
+  /** 选项类型 → 可选项取值；只在分类 / 组成 / 烘焙 / 处理法上使用。 */
+  private optionValues(kind: number): number[] {
+    if (kind === OPTION_CATEGORY) {
+      return this.categoryOptions;
+    }
+    if (kind === OPTION_COMPOSITION) {
+      return this.compositionOptions;
+    }
+    if (kind === OPTION_ROAST) {
+      return this.roastOptions;
+    }
+    return this.processOptions;
+  }
+
+  private optionLabel(kind: number, value: number): Resource {
+    if (kind === OPTION_CATEGORY) {
+      return this.categoryLabel(value);
+    }
+    if (kind === OPTION_COMPOSITION) {
+      return this.compositionLabel(value);
+    }
+    if (kind === OPTION_ROAST) {
+      return this.roastLabel(value);
+    }
+    return this.processLabel(value);
+  }
+
+  private storageLabel(kind: number, value: number): Resource {
+    if (kind === OPTION_STORAGE_OPENED) {
+      return value === STORAGE_ON ? $r('app.string.beanStorageOpened') : $r('app.string.beanStorageUnopened');
+    }
+    return value === STORAGE_ON ? $r('app.string.beanStorageRefrigerated') : $r('app.string.beanStorageUnrefrigerated');
+  }
+
   private isProcessSelected(process: number): boolean {
     for (let index = 0; index < this.processes.length; index++) {
       if (this.processes[index] === process) {
@@ -266,9 +305,17 @@ export struct BeanEditPage {
       this.roast = value;
     } else if (kind === OPTION_PROCESS) {
       this.toggleProcess(value);
+    } else if (kind === OPTION_STORAGE_OPENED) {
+      this.storageOpened = value === STORAGE_ON;
+    } else {
+      this.storageRefrigerated = value === STORAGE_ON;
     }
   }
 
+  /**
+   * 选中态必须在 Builder 内部读取：参数化 @Builder 是按值传递，
+   * 把 this.state 当作实参传入时状态变化不会触发该子树刷新（点击后看起来“选不中”）。
+   */
   private isOptionSelected(kind: number, value: number): boolean {
     if (kind === OPTION_CATEGORY) {
       return this.category === value;
@@ -279,7 +326,15 @@ export struct BeanEditPage {
     if (kind === OPTION_ROAST) {
       return this.roast === value;
     }
-    return this.isProcessSelected(value);
+    if (kind === OPTION_PROCESS) {
+      return this.isProcessSelected(value);
+    }
+    return this.isStorageSelected(kind, value);
+  }
+
+  private isStorageSelected(kind: number, value: number): boolean {
+    const current: boolean = kind === OPTION_STORAGE_OPENED ? this.storageOpened : this.storageRefrigerated;
+    return current === (value === STORAGE_ON);
   }
 
   private addFlavor(): void {
@@ -538,18 +593,23 @@ export struct BeanEditPage {
   }
 
   @Builder
-  optionChip(label: Resource, selected: boolean, kind: number, value: number) {
-    Text(label)
+  optionChip(kind: number, value: number) {
+    Text(this.optionLabel(kind, value))
       .fontSize(AppTheme.FONT_BODY)
-      .fontWeight(selected ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
-      .fontColor(selected ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+      .fontWeight(this.isOptionSelected(kind, value) ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+      .fontColor(this.isOptionSelected(kind, value) ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
       .height(AppTheme.CHIP_HEIGHT)
       .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG })
-      .backgroundColor(selected ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
+      .backgroundColor(this.isOptionSelected(kind, value) ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
       .borderRadius(AppTheme.CHIP_RADIUS)
+      .border({
+        width: this.isOptionSelected(kind, value) ? 1 : 0,
+        color: AppTheme.ACCENT
+      })
       .textAlign(TextAlign.Center)
       .margin({ right: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
-      .accessibilityText(label)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
+      .accessibilityText(this.optionLabel(kind, value))
       .onClick(() => {
         this.selectOption(kind, value);
       })
@@ -560,23 +620,9 @@ export struct BeanEditPage {
     Column({ space: AppTheme.SPACE_XS }) {
       this.fieldLabel(label)
       Flex({ wrap: FlexWrap.Wrap }) {
-        if (kind === OPTION_CATEGORY) {
-          ForEach(this.categoryOptions, (value: number) => {
-            this.optionChip(this.categoryLabel(value), this.isOptionSelected(kind, value), kind, value)
-          }, (value: number) => `category-${value}`)
-        } else if (kind === OPTION_COMPOSITION) {
-          ForEach(this.compositionOptions, (value: number) => {
-            this.optionChip(this.compositionLabel(value), this.isOptionSelected(kind, value), kind, value)
-          }, (value: number) => `composition-${value}`)
-        } else if (kind === OPTION_ROAST) {
-          ForEach(this.roastOptions, (value: number) => {
-            this.optionChip(this.roastLabel(value), this.isOptionSelected(kind, value), kind, value)
-          }, (value: number) => `roast-${value}`)
-        } else {
-          ForEach(this.processOptions, (value: number) => {
-            this.optionChip(this.processLabel(value), this.isOptionSelected(kind, value), kind, value)
-          }, (value: number) => `process-${value}`)
-        }
+        ForEach(this.optionValues(kind), (value: number) => {
+          this.optionChip(kind, value)
+        }, (value: number) => `option-${kind}-${value}`)
       }
       .width('100%')
     }
@@ -727,22 +773,24 @@ export struct BeanEditPage {
   }
 
   @Builder
-  storageChip(label: Resource, selected: boolean, kind: number, value: number) {
-    Text(label)
+  storageChip(kind: number, value: number) {
+    Text(this.storageLabel(kind, value))
       .fontSize(AppTheme.FONT_BODY)
-      .fontWeight(selected ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
-      .fontColor(selected ? AppTheme.ON_ACCENT : AppTheme.TEXT_SECONDARY)
+      .fontWeight(this.isOptionSelected(kind, value) ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
+      .fontColor(this.isOptionSelected(kind, value) ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
       .height(AppTheme.CHIP_HEIGHT)
       .padding({ left: AppTheme.SPACE_LG, right: AppTheme.SPACE_LG })
-      .backgroundColor(selected ? AppTheme.ACCENT : AppTheme.GAUGE_TRACK)
+      .backgroundColor(this.isOptionSelected(kind, value) ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
       .borderRadius(AppTheme.CHIP_RADIUS)
+      .border({
+        width: this.isOptionSelected(kind, value) ? 1 : 0,
+        color: AppTheme.ACCENT
+      })
       .textAlign(TextAlign.Center)
+      .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
+      .accessibilityText(this.storageLabel(kind, value))
       .onClick(() => {
-        if (kind === 0) {
-          this.storageOpened = value === 1;
-        } else {
-          this.storageRefrigerated = value === 1;
-        }
+        this.selectOption(kind, value);
       })
   }
 
@@ -754,8 +802,8 @@ export struct BeanEditPage {
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.TEXT_SECONDARY)
           .layoutWeight(1)
-        this.storageChip($r('app.string.beanStorageUnopened'), !this.storageOpened, 0, 0)
-        this.storageChip($r('app.string.beanStorageOpened'), this.storageOpened, 0, 1)
+        this.storageChip(OPTION_STORAGE_OPENED, STORAGE_OFF)
+        this.storageChip(OPTION_STORAGE_OPENED, STORAGE_ON)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -765,13 +813,36 @@ export struct BeanEditPage {
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.TEXT_SECONDARY)
           .layoutWeight(1)
-        this.storageChip($r('app.string.beanStorageUnrefrigerated'), !this.storageRefrigerated, 1, 0)
-        this.storageChip($r('app.string.beanStorageRefrigerated'), this.storageRefrigerated, 1, 1)
+        this.storageChip(OPTION_STORAGE_REFRIGERATED, STORAGE_OFF)
+        this.storageChip(OPTION_STORAGE_REFRIGERATED, STORAGE_ON)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      // 当前存放状态对应的熟成倍率（与时间条预览同一套折算）。
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanMaturationFactorLabel'))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .layoutWeight(1)
+        Text($r('app.string.beanMaturationFactor',
+          BeanRules.maturationFactorText(this.storageOpened, this.storageRefrigerated)))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(this.storageRefrigerated || this.storageOpened ? AppTheme.ACCENT : AppTheme.TEXT_SECONDARY)
+          .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 2, bottom: 2 })
+          .backgroundColor(this.storageRefrigerated || this.storageOpened ? AppTheme.ACCENT_SOFT : AppTheme.GAUGE_TRACK)
+          .borderRadius(AppTheme.SPACE_SM)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
       Text($r('app.string.beanStorageHint'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+        .width('100%')
+
+      Text($r('app.string.beanMaturationFactorHint'))
         .fontSize(AppTheme.FONT_TINY)
         .fontColor(AppTheme.TEXT_TERTIARY)
         .width('100%')
@@ -851,24 +922,27 @@ export struct BeanEditPage {
 
   @Builder
   flavorCard() {
-    Column({ space: AppTheme.SPACE_MD }) {
+    // 标签输入域：胶囊与输入框同处一个凹槽内，比“胶囊 + 输入框 + 实心加号”更像原生标签输入。
+    Column({ space: AppTheme.SPACE_SM }) {
       if (this.flavors.length > 0) {
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(this.flavors, (flavor: string, index: number) => {
             Row({ space: AppTheme.SPACE_XS }) {
               Text(flavor)
                 .fontSize(AppTheme.FONT_CAPTION)
-                .fontColor(AppTheme.ACCENT)
+                .fontColor(AppTheme.TEXT_PRIMARY)
               SymbolGlyph($r('sys.symbol.xmark'))
                 .fontSize(AppTheme.FONT_TINY)
-                .fontColor([AppTheme.ACCENT])
+                .fontColor([AppTheme.TEXT_TERTIARY])
             }
             .height(AppTheme.SPACE_XL + AppTheme.SPACE_XS)
             .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_SM })
-            .backgroundColor(AppTheme.ACCENT_SOFT)
+            .backgroundColor(AppTheme.CARD_BG)
             .borderRadius(AppTheme.CHIP_RADIUS)
+            .border({ width: AppTheme.FALLBACK_BORDER_WIDTH, color: AppTheme.DIVIDER })
             .margin({ right: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_SM })
             .accessibilityText($r('app.string.beanFlavorRemove', flavor))
+            .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
             .onClick(() => {
               this.removeFlavor(flavor);
             })
@@ -879,15 +953,14 @@ export struct BeanEditPage {
 
       Row({ space: AppTheme.SPACE_SM }) {
         TextInput({ text: this.flavorDraft, placeholder: $r('app.string.beanFlavorHint') })
-          .height(AppTheme.FIELD_HEIGHT)
+          .height(AppTheme.MIN_TOUCH)
           .layoutWeight(1)
           .fontSize(AppTheme.FONT_BODY)
           .fontColor(AppTheme.TEXT_PRIMARY)
           .placeholderColor(AppTheme.TEXT_TERTIARY)
           .caretColor(AppTheme.ACCENT)
-          .backgroundColor(AppTheme.GAUGE_TRACK)
-          .borderRadius(AppTheme.SPACE_MD)
-          .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
+          .backgroundColor(Color.Transparent)
+          .padding({ left: 0, right: 0 })
           .onChange((text: string) => {
             this.flavorDraft = text;
           })
@@ -897,24 +970,27 @@ export struct BeanEditPage {
 
         Stack() {
           SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(AppTheme.ICON_MD)
-            .fontColor([AppTheme.ON_ACCENT])
+            .fontSize(AppTheme.ICON_SM)
+            .fontColor([AppTheme.ACCENT])
         }
-        .width(AppTheme.FIELD_HEIGHT)
-        .height(AppTheme.FIELD_HEIGHT)
-        .borderRadius(AppTheme.FIELD_HEIGHT / 2)
-        .backgroundColor(AppTheme.ACCENT)
+        .width(AppTheme.RECOMMENDED_TOUCH - AppTheme.SPACE_SM)
+        .height(AppTheme.RECOMMENDED_TOUCH - AppTheme.SPACE_SM)
+        .borderRadius((AppTheme.RECOMMENDED_TOUCH - AppTheme.SPACE_SM) / 2)
+        .backgroundColor(AppTheme.ACCENT_SOFT)
+        .opacity(this.flavorDraft.trim().length > 0 ? 1 : 0.5)
+        .enabled(this.flavorDraft.trim().length > 0)
         .accessibilityText($r('app.string.beanFlavorHint'))
         .onClick(() => {
           this.addFlavor();
         })
       }
       .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .padding(AppTheme.CARD_PADDING)
-    .backgroundColor(AppTheme.CARD_BG)
-    .borderRadius(AppTheme.CARD_RADIUS)
+    .padding(AppTheme.SPACE_MD)
+    .backgroundColor(AppTheme.GAUGE_TRACK)
+    .borderRadius(AppTheme.ROW_RADIUS)
   }
 
   private titleBarOptions(): Record<string, Object> {
