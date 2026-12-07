@@ -30,6 +30,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: 检出仓库（用于生成变更摘要）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: 下载构建产物
         uses: actions/download-artifact@v4
         with:
@@ -49,6 +54,24 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "标签：$TAG"
 
+      - name: 生成变更摘要
+        id: notes
+        run: |
+          TAG='${{ steps.tag.outputs.tag }}'
+          PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          if [ -z "$PREV" ]; then
+            RANGE="$TAG"
+            echo "范围：$TAG（无上一个标签）"
+          else
+            RANGE="${PREV}..${TAG}"
+            echo "范围：$RANGE"
+          fi
+          {
+            echo "changes<<CHANGES_EOF"
+            git log --no-merges --pretty='- %s（%h）' "$RANGE" | head -80
+            echo "CHANGES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: 创建 / 更新正式 Release
         uses: softprops/action-gh-release@v2
         with:
@@ -61,6 +84,9 @@ jobs:
           body: |
             HappyRun ${{ steps.tag.outputs.version }}（正式包）
 
+            **变更摘要**（自上一個标签以来的提交，完整说明见仓库 `AGENT.md` / `docs/design.md`）
+            ${{ steps.notes.outputs.changes }}
+
             **构建信息**
             - 通道：Release
             - 提交：${{ github.sha }}
@@ -69,6 +95,3 @@ jobs:
             **安装说明**
             - 本包**未签名**：上架需在 DevEco Studio 用发布证书重新签名；真机安装请自行签名。
             - 真机核验清单见仓库 `docs/release.md` §3。
-
-            **变更**
-            - 详见仓库提交历史与 `AGENT.md`。
