@@ -31,28 +31,29 @@ export class PcmCommandId {
 }
 
 /**
- * 设备侧工作模式（A：hotExtraction=0 / hotWater=1 / onlyExtraction=2）。
+ * 设备侧工作模式（`0x02` 首个负载字节，真机 + CeraLib 抓包确认）：
+ *   0 = 仅加热（HEAT）
+ *   1 = 加热后萃取（HEAT_AND_EXTRACT）
+ *   2 = 仅萃取（EXTRACT）
  *
- * 与界面语义 `WorkMode`（hotWater=0 / hotExtraction=1 / extraction=2）**数值不同**，
- * 必须显式转换，不能互相直传（规格 §3 的注意事项）。
+ * 与界面语义 `WorkMode`（hotWater=0 / hotExtraction=1 / extraction=2）数值顺序一致，
+ * 但仍显式转换：预约模式的字节顺序不同（0=加热萃取、1=加热、2=萃取），不能复用。
  */
-export enum PcmMode {
-  HOT_EXTRACTION = 0,
-  HOT_WATER = 1,
+export enum BrewMode {
+  HEAT = 0,
+  HEAT_AND_EXTRACT = 1,
   ONLY_EXTRACTION = 2
 }
 
-/** WorkMode → PcmMode（A：枚举数值来自对象快照）。 */
-export function toPcmMode(workMode: number): number {
+/** WorkMode → BrewMode（真机/CeraLib：0=加热、1=加热萃取、2=仅萃取）。 */
+export function toBrewMode(workMode: number): number {
   if (workMode === 0) {
-    // UI 的“加热”= 设备侧 hotWater
-    return PcmMode.HOT_WATER;
+    return BrewMode.HEAT;
   }
   if (workMode === 2) {
-    // UI 的“萃取”= 设备侧 onlyExtraction
-    return PcmMode.ONLY_EXTRACTION;
+    return BrewMode.ONLY_EXTRACTION;
   }
-  return PcmMode.HOT_EXTRACTION;
+  return BrewMode.HEAT_AND_EXTRACT;
 }
 
 /** 待发送的一条命令（帧头由 link 按协议模式补）。 */
@@ -193,11 +194,11 @@ export class PcmCommands {
   }
 
   /**
-   * 设置工作状态（A 命令号 / B 负载）：`[PcmMode, 开关]`。
-   * 入参必须是设备侧 `PcmMode`（用 toPcmMode 从界面 WorkMode 转换）。
+   * 设置工作状态（A 命令号 / B 负载）：`[BrewMode, 开关]`。
+   * 入参必须是设备侧 `BrewMode`（用 toBrewMode 从界面 WorkMode 转换）。
    */
-  static setWorkState(pcmMode: number, running: boolean): PcmPacket {
-    return new PcmPacket(PcmCommandId.SET_WORK_STATE, [pcmMode & 0xff, running ? 1 : 0]);
+  static setWorkState(brewMode: number, running: boolean): PcmPacket {
+    return new PcmPacket(PcmCommandId.SET_WORK_STATE, [brewMode & 0xff, running ? 1 : 0]);
   }
 
   /**

@@ -9,7 +9,7 @@ import {
   PcmPacket,
   PcmTempSetting,
   PcmWorkParams,
-  toPcmMode
+  toBrewMode
 } from './pcm-commands';
 
 /**
@@ -199,11 +199,11 @@ export class PcmLink {
   }
 
   /**
-   * 下发工作状态。入参是界面语义 WorkMode，这里转换成设备侧 PcmMode（A：数值不同）。
+   * 下发工作状态。入参是界面语义 WorkMode，这里显式转换成设备侧 BrewMode（预约模式字节不同，不能复用）。
    * 成功后按 APK 的顺序补读今日杯数与工作参数（A：setWorkState 后跟随 0x19 / 0x17）。
    */
   async setWorkState(workMode: number, running: boolean): Promise<boolean> {
-    const ok: boolean = await this.send(PcmCommands.setWorkState(toPcmMode(workMode), running));
+    const ok: boolean = await this.send(PcmCommands.setWorkState(toBrewMode(workMode), running));
     if (ok) {
       await this.send(PcmCommands.readTodayCups());
       await this.send(PcmCommands.readWorkParams());

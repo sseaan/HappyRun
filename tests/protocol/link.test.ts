@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   check('温度下限 100℉', link.tempSetting !== null && link.tempSetting.minF === 100);
   check('温度上限 208℉', link.tempSetting !== null && link.tempSetting.maxF === 208);
 
-  // WorkMode 入参（1 = 加热萃取），链路内部转换为 PcmMode 后下发。
+  // WorkMode 入参（1 = 加热萃取），链路内部转换为 BrewMode 后下发。
   check('下发工作状态', await link.setWorkState(1, true));
   check('下标 0x17 读工作参数可返回', (await link.requestWorkParams()) === null ||
     link.workParams !== null);

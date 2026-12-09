@@ -8,7 +8,7 @@
 declare const process: { exit(code: number): void };
 
 import { PcmFrameCodec, FrameFragmenter, FrameReassembler } from '../../entry/src/main/ets/services/ble/pcm-frame';
-import { PcmCommands, PcmMode, toPcmMode } from '../../entry/src/main/ets/services/ble/pcm-commands';
+import { BrewMode, PcmCommands, toBrewMode } from '../../entry/src/main/ets/services/ble/pcm-commands';
 import { LoopbackBleTransport } from '../../entry/src/main/ets/services/ble/loopback-ble-transport';
 
 let failed: number = 0;
@@ -125,12 +125,13 @@ async function main(): Promise<void> {
   eq('0x18 负载：[流速, 预浸, 停顿, 萃取]',
     PcmCommands.setWorkParams(1, 2, 120, 8)[0].payload, [8, 1, 2, 120]);
 
-  // —— WorkMode → PcmMode（两套枚举数值不同，不能直传）——
-  eq('hotWater(0) → PcmMode.hotWater(1)', toPcmMode(0), PcmMode.HOT_WATER);
-  eq('hotExtraction(1) → PcmMode.hotExtraction(0)', toPcmMode(1), PcmMode.HOT_EXTRACTION);
-  eq('extraction(2) → PcmMode.onlyExtraction(2)', toPcmMode(2), PcmMode.ONLY_EXTRACTION);
-  eq('0x02 负载：[PcmMode, 开关]', PcmCommands.setWorkState(toPcmMode(0), true).payload, [1, 1]);
-  eq('0x02 停止负载', PcmCommands.setWorkState(toPcmMode(2), false).payload, [2, 0]);
+  // —— WorkMode → BrewMode（0x02 首字节：0 加热 / 1 加热萃取 / 2 仅萃取）——
+  eq('hotWater(0) → BrewMode.HEAT(0)', toBrewMode(0), BrewMode.HEAT);
+  eq('hotExtraction(1) → BrewMode.HEAT_AND_EXTRACT(1)', toBrewMode(1), BrewMode.HEAT_AND_EXTRACT);
+  eq('extraction(2) → BrewMode.ONLY_EXTRACTION(2)', toBrewMode(2), BrewMode.ONLY_EXTRACTION);
+  eq('0x02 加热负载', PcmCommands.setWorkState(toBrewMode(0), true).payload, [0, 1]);
+  eq('0x02 加热萃取负载', PcmCommands.setWorkState(toBrewMode(1), true).payload, [1, 1]);
+  eq('0x02 停止负载', PcmCommands.setWorkState(toBrewMode(2), false).payload, [2, 0]);
 
   // —— 回环传输：写入后收到合法回包 ——
   const loopback: LoopbackBleTransport = new LoopbackBleTransport();
