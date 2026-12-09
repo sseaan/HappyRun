@@ -104,7 +104,9 @@ lib/
 | 枚举 | 值（名称=数值） |
 |---|---|
 | `WorkMode` | hotWater=0, hotExtraction=1, extraction=2 |
-| `PcmMode` | hotExtraction=0, hotWater=1, onlyExtraction=2 |
+| `BrewMode`（0x02 首字节，真机确认） | heat=0, heatAndExtract=1, extract=2 |
+| `PcmMode`（APK 预约枚举） | hotExtraction=0, hotWater=1, onlyExtraction=2 |
+| `ReservationMode`（0x23 首字节） | heatAndExtract=0, heat=1, extract=2 |
 | `PcmDeviceState` | standby=0, hotExtractioning=1, hotExtractionComplete=2, coldExtractioning=3, coldExtractionComplete=4, hotWatering=5, hotWaterComplete=6 |
 | `WorkErrorCode` | normal=0, dryBurning=1, shortCircuit=2, openCircuit=3, lowBatteryHot=4, lowBattery=5 |
 | `PcmWorkErrorCode` | normal=0, dryBurning=1, batteryOverheating=2, heatingShortCircuit=3, lowBatteryHot=4, lowBattery=5 |
@@ -119,7 +121,7 @@ lib/
 | `PcmProtocolMode` | unknown=0, tryingNew=1, tryingLegacy=2, xor=3, legacy=4 |
 | `MyThemeMode` | pcm=0, smartMug=1 |
 
-> 注意两套模式枚举：**`WorkMode`（UI 语义，hotWater=0/hotExtraction=1/extraction=2）** 与 **`PcmMode`（设备/预约语义，hotExtraction=0/hotWater=1/onlyExtraction=2）**，数值顺序不同，实现时必须显式映射，不能互相直传。
+> 注意手动启动与预约不是同一套模式字节：**`0x02` 首字节按 `BrewMode`（0=仅加热、1=加热萃取、2=仅萃取）**；**`0x23` 预约首字节按 `ReservationMode`（0=加热萃取、1=加热、2=仅萃取）**。两者都必须从 UI `WorkMode` 显式映射，不能互相直传。
 
 ---
 
@@ -261,13 +263,15 @@ CREATE TABLE IF NOT EXISTS cups (
 
 `reset()` 依次发送 `0x20`(6 字节 0) → `0x23`(2 字节) → `0x02` → `0x19` → `0x17`（复位后顺带刷新今日杯数与工作参数）；`setWorkState()` 之后同样跟随 `0x19`/`0x17`（B，但命令号归属为 A）。
 
-**模式枚举不能直传（A）**：`WorkMode`（hotWater=0 / hotExtraction=1 / extraction=2）与 `PcmMode`（hotExtraction=0 / hotWater=1 / onlyExtraction=2）数值顺序不同，`0x02` 的负载必须写 `PcmMode`。映射表：
+**模式字节按真机抓包（CeraLib `BrewMode`，A）**：`0x02` 首字节 `0 = 仅加热 / 1 = 加热后萃取 / 2 = 仅萃取`。旧实现误用了 APK `PcmMode` 的预约顺序（0=加热萃取、1=加热），导致“加热萃取”只加热、“仅加热”反而萃取。映射表：
 
-| 界面 `WorkMode` | 设备 `PcmMode` |
+| 界面 `WorkMode` | `0x02` 设备字节 |
 |---|---|
-| hotWater(0) 加热 | hotWater(1) |
-| hotExtraction(1) 加热萃取 | hotExtraction(0) |
-| extraction(2) 萃取 | onlyExtraction(2) |
+| hotWater(0) 加热 | 0（HEAT） |
+| hotExtraction(1) 加热萃取 | 1（HEAT_AND_EXTRACT） |
+| extraction(2) 萃取 | 2（EXTRACT） |
+
+> 预约用的 `0x23` 首字节仍是 `0=加热萃取 / 1=加热 / 2=仅萃取`（`ReservationMode`），不要和 `0x02` 的 `BrewMode` 复用同一个枚举。
 
 ### 6.4 通知/回包负载（真机 + 第三方 Web 控制器 v1.2.0 对照）
 
@@ -307,7 +311,7 @@ CREATE TABLE IF NOT EXISTS cups (
 | HarmonyOS 蓝牙传输（扫描/GATT/CCCD/MTU） | `services/ble/harmony-ble-transport.ts` |
 | 无硬件回环传输 | `services/ble/loopback-ble-transport.ts` |
 | 蓝牙权限与扫描匹配 | `services/device-service.ts` + `ble-scan-match.ts` |
-| WorkMode → PcmMode 转换 | `services/ble/pcm-commands.ts` 的 `toPcmMode`（仅在 `pcm-link` 下发边界调用） |
+| WorkMode → BrewMode 转换 | `services/ble/pcm-commands.ts` 的 `toBrewMode`（仅在 `pcm-link` 下发边界调用） |
 | 保存后回读校验 | `SettingVM.save()`：写温度→读 `0x15` 比对；写参数→读 `0x17` 比对 |
 | 真实设备计杯 | `ControlVM` 快照监听：工作中 → 完成态计数（仅加热不计） |
 | 真实设备倒计时 | `ControlVM.tickCountdownOnly()`：状态以设备为准，客户端只维护阶段与剩余 |
@@ -506,6 +510,16 @@ CREATE TABLE IF NOT EXISTS cups (
 
 - 设备信息（名称/固件版本/硬件型号）、本地数据（清除本地设置二次确认）。
 
+### 10.8 豆仓与记录（C/D）
+
+- 豆子熟成：每支豆子可单独设置养豆 0–120 天、赏味 1–365 天（默认 14 / 30）；阶段与时间条仍按烘焙日期 + 存放状态倍率（0.1 / 1.0 / 1.5）计算。
+- 豆子剩余：规格卡填写整包克数与累计已减少克数，剩余 = 整包 − 已减少；详情更多菜单「减少克数」做单次扣减；咖啡记录扣减/删除退回都作用在同一 `remainGrams` 上。
+- 豆子萃取参数：新增「萃取参数」分组，记录豆重（g）、液重（g）、萃取时间（s）、水温（℃）、磨粉粗细（磨豆机刻度，无单位）、流速；全部选填，0 表示未记录；编码追加在 `Bean` 尾部，旧数据按 0 兼容。
+- 咖啡记录：关联豆子时显示「使用豆量」，优先取该豆萃取参数中的豆重，未设置时默认 18g；可改，保存按该克数扣减，超出剩余或 ≤0 时拦截；删除记录按同一克数退回。
+- 记录编辑：记录详情提供「编辑记录」，同页预填日期/时间/饮品/品类/容量/摄入/关联豆/豆量/花费/评分/备注/模板；同豆编辑按新旧豆量差额调整库存，换豆先退旧豆再扣新豆，取消不改变库存。
+- 海拔：豆子编辑的「海拔」是文本输入，支持 `1900` 与 `1200~1900` 范围写法。
+- 旧豆子/旧记录字段不变，`restDays` / `peakDays` / `doseGrams` 沿用既有编码位置，不新增字段序号。
+
 ### 10.9 持久化与清除（C）
 
 | 数据 | 重启 |
@@ -526,6 +540,9 @@ CREATE TABLE IF NOT EXISTS cups (
 | 运行 tick | 1000ms；电量 -0.6%/s |
 | 低电量阈值 | 18% |
 | 杯数 | 完成萃取类 +1 |
+| 豆子熟成 | 养豆 0–120 天（默认 14）、赏味 1–365 天（默认 30） |
+| 咖啡记录 | 使用豆量默认取豆子萃取参数豆重，未设置时 18g；关联豆子时按填写值扣减 |
+| 豆子萃取参数 | 六项均选填、非负；0/空表示未记录（豆重/液重 g、萃取时间 s、水温 ℃、磨粉粗细无单位、流速按使用习惯填写） |
 
 ---
 
@@ -919,7 +936,9 @@ CREATE TABLE IF NOT EXISTS cups (
 | 枚举 | 值（名称=数值） |
 |---|---|
 | `WorkMode` | hotWater=0, hotExtraction=1, extraction=2 |
-| `PcmMode` | hotExtraction=0, hotWater=1, onlyExtraction=2 |
+| `BrewMode`（0x02 首字节，真机确认） | heat=0, heatAndExtract=1, extract=2 |
+| `PcmMode`（APK 预约枚举） | hotExtraction=0, hotWater=1, onlyExtraction=2 |
+| `ReservationMode`（0x23 首字节） | heatAndExtract=0, heat=1, extract=2 |
 | `PcmDeviceState` | standby=0, hotExtractioning=1, hotExtractionComplete=2, coldExtractioning=3, coldExtractionComplete=4, hotWatering=5, hotWaterComplete=6 |
 | `WorkErrorCode` | normal=0, dryBurning=1, shortCircuit=2, openCircuit=3, lowBatteryHot=4, lowBattery=5 |
 | `PcmWorkErrorCode` | normal=0, dryBurning=1, batteryOverheating=2, heatingShortCircuit=3, lowBatteryHot=4, lowBattery=5 |

@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "HappyRun entry module: PCM03S-MAX control, bean cellar and coffee log.",
   "main": "",
   "author": "",

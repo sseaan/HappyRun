@@ -99,15 +99,17 @@ hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-
 | 3 | 连接与握手 | 连接 + 服务发现 + MTU + 通知 + 时间戳握手全部通过（**真机 2026-12-06 验过**）：`7f 000c …04…` → `7e 0006 89 04 01` | `PcmLink.handshake`（0x7F + 普通校验和）；协议细节见 `AGENT.md` 第 7 节与 `docs/prototype.md` |
 | 4 | 读温度设置 | 控制页预设温度 = 设备实际值；范围 100–208℉ | `parseTempSetting` 字节 0/1/2 |
 | 5 | 状态轮询 | 每秒刷新电量/水温/工作状态/错误码（回包无充电态） | `parseDeviceState` 真机布局 |
-| 6 | 开始/停止 | 加热萃取 / 萃取 / 加热 三种模式启动正确，停止回待机 | `toPcmMode` 映射 + `0x02` 负载（**B：`[PcmMode, 开关]`**） |
+| 6 | 开始/停止 | 加热萃取 / 萃取 / 加热 三种模式启动正确，停止回待机 | `toBrewMode` 映射 + `0x02` 负载（**真机/CeraLib：`[BrewMode, 开关]`，0=加热/1=加热萃取/2=仅萃取**） |
 | 7 | 保存参数 | 写入后回读一致；不一致提示“操作失败” | `0x18` 负载顺序（**真机/第三方：流速/预浸/停顿/萃取，流速 1–15**）+ `SettingVM` 回读 |
 | 8 | 恢复默认 | `0x20/0x23/0x02/0x19/0x17` 序列被设备接受 | `PcmCommands.reset()` 6 字节 0 负载（**B**） |
 | 9 | 计杯 | 设备自然完成一次萃取/加热萃取后 +1 杯，仅加热不加 | `ControlVM` 快照监听的工作中→完成态边沿 |
 | 10 | 意外断连 | 关设备电源/走远：数值冻结、标记未连接、可重连回待机 | `PcmLink.handleConnectionChange` → `ControlVM.handleUnexpectedDisconnect` |
 | 11 | 蓝牙关闭 | 连接前拦截并提示「手机蓝牙已关闭，请打开手机蓝牙」 | `DeviceService.isBleSupported` / `DeviceListPage.onConnect` |
 | 12 | 后台回前台 | 回到前台状态不滞后（补一次状态读） | `EntryAbility.onForeground` → `DeviceService.refresh` |
+| 13 | 记录编辑 | 记录详情 → 编辑记录，字段预填；同豆改量按差额调整库存，换豆先退旧豆再扣新豆；取消不变 | `CoffeeLogEditPage` + `CoffeeLogVM.update/adjustStock` |
+| 14 | 豆仓细节 | 海拔可输入 `1200~1900`；书架视图中抠图 PNG 无矩形灰色边框/投影 | `BeanEditPage` 海拔输入 + `BeanCellarPage.shelfBag` |
 
-> 第 3、6、7、8 项是本项目唯一剩下的 **B 级证据**（协议负载字节顺序、XOR 变体是否被设备接受）。若与设备不符，只需改 `services/ble/pcm-commands.ts`（负载布局）或 `pcm-frame.ts`（XOR 变体），其余层不受影响。
+> 第 3、6、7 项已在真机 / CeraLib 侧对齐；第 8 项的 `0x20` 复位负载仍是 B 级。若现场行为不符，只需改 `services/ble/pcm-commands.ts`（负载布局）或 `pcm-frame.ts`（XOR 变体），其余层不受影响。
 
 > 真机 BLE 排查：`hdc shell "hilog | grep HappyRunBle"` 会打印每条广播的 id/名字/RSSI/AD 内容与匹配结论（`advName` / `advDataName` / `serviceFFF0` / `none`），以及连接各阶段与服务/特征列表。
 
@@ -116,11 +118,11 @@ hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-
 > 当前应用只保留真实 BLE 形态，演示模式、演示测试页、连接方式开关、模拟设备均已删除。
 > 本地回归以协议自测 + 真机走查为准。
 
-### 4.1 发版（1.0.2）
+### 4.1 发版（1.0.3）
 
-1. 改 `AppScope/app.json5` 的 `versionName`（当前 `1.0.2`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
+1. 改 `AppScope/app.json5` 的 `versionName`（当前 `1.0.3`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
 2. 本地 `./scripts/run-protocol-tests.sh` + `hvigorw assembleHap ... -p buildMode=release`；
-3. 提交并推送 → 打**签名标签** `git tag -s v1.0.2 -m "HappyRun 1.0.2"` → `git push origin v1.0.2`；
+3. 提交并推送 → 打**签名标签** `git tag -s v1.0.3 -m "HappyRun 1.0.3"` → `git push origin v1.0.3`；
 4. `release-build` 自动出包并发布正式 Release（含 unsigned HAP/APP 与校验和）。
 
 ### 4.2 正式版（真机核验通过后）
