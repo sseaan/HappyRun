@@ -142,6 +142,16 @@ export class CoffeeLogVM {
     return CoffeeLogVM.decodeList(CoffeeLogVM.raw());
   }
 
+  static find(logId: string): CoffeeLog | null {
+    const list: CoffeeLog[] = CoffeeLogVM.logs();
+    for (let index = 0; index < list.length; index++) {
+      if (list[index].id === logId) {
+        return list[index];
+      }
+    }
+    return null;
+  }
+
   private static persist(list: CoffeeLog[]): void {
     const encoded: string = CoffeeLogVM.encodeList(list);
     AppStorage.setOrCreate(CoffeeLogKeys.DATA, encoded);
@@ -158,6 +168,55 @@ export class CoffeeLogVM {
     CoffeeLogVM.persist(list);
     if (log.beanId.length > 0 && log.doseGrams > 0) {
       BeanVM.deduct(log.beanId, log.doseGrams);
+    }
+  }
+
+  /**
+   * 更新记录；按新旧记录的豆子与豆量差异调整库存。
+   *
+   * 同豆：只补扣/退回差值；换豆：退回旧豆、扣减新豆。
+   * 这样编辑记录不会重复扣减，也不会漏退。
+   */
+  static update(log: CoffeeLog): boolean {
+    const list: CoffeeLog[] = CoffeeLogVM.logs();
+    let previous: CoffeeLog | null = null;
+    let found: boolean = false;
+    for (let index = 0; index < list.length; index++) {
+      if (list[index].id === log.id) {
+        previous = list[index];
+        list[index] = log;
+        found = true;
+        break;
+      }
+    }
+    if (!found || previous === null) {
+      return false;
+    }
+    CoffeeLogVM.persist(list);
+    CoffeeLogVM.adjustStock(previous, log);
+    return true;
+  }
+
+  private static adjustStock(previous: CoffeeLog, next: CoffeeLog): void {
+    const oldDose: number = previous.doseGrams > 0 ? previous.doseGrams : 0;
+    const newDose: number = next.doseGrams > 0 ? next.doseGrams : 0;
+    if (previous.beanId === next.beanId) {
+      if (previous.beanId.length === 0) {
+        return;
+      }
+      const delta: number = newDose - oldDose;
+      if (delta > 0) {
+        BeanVM.deduct(previous.beanId, delta);
+      } else if (delta < 0) {
+        BeanVM.restoreRemain(previous.beanId, -delta);
+      }
+      return;
+    }
+    if (previous.beanId.length > 0 && oldDose > 0) {
+      BeanVM.restoreRemain(previous.beanId, oldDose);
+    }
+    if (next.beanId.length > 0 && newDose > 0) {
+      BeanVM.deduct(next.beanId, newDose);
     }
   }
 

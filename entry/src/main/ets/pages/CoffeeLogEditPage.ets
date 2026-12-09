@@ -43,6 +43,7 @@ const TEMP_CELL_HEIGHT: number = AppTheme.FIELD_HEIGHT - SEGMENT_INSET * 2;
 @Component
 export struct CoffeeLogEditPage {
   @Prop initialBeanId: string = '';
+  @Prop initialLogId: string = '';
   @StorageProp('safeAreaBottomPx') safeAreaBottomPx: number = 0;
   @State private date: string = '';
   @State private timeText: string = '';
@@ -62,6 +63,10 @@ export struct CoffeeLogEditPage {
   @State private template: boolean = false;
   @State private beans: Bean[] = [];
   @State private selectedBeanId: string = '';
+  @State private doseText: string = CoffeeLogRules.DEFAULT_DOSE_GRAMS.toString();
+  /** 编辑模式下的原始关联豆与豆量，用于计算可编辑的剩余空间。 */
+  private originalBeanId: string = '';
+  private originalDoseGrams: number = 0;
 
   private categories: number[] = [
     CoffeeCategory.AMERICANO,
@@ -78,9 +83,62 @@ export struct CoffeeLogEditPage {
     const now: Date = new Date();
     this.timeText = `${this.pad(now.getHours())}:${this.pad(now.getMinutes())}`;
     this.refreshBeans();
+    if (this.initialLogId.length > 0) {
+      const log: CoffeeLog | null = CoffeeLogVM.find(this.initialLogId);
+      if (log !== null) {
+        this.loadLog(log);
+        return;
+      }
+      this.toast($r('app.string.coffeeLogMissing'));
+      AppNav.back();
+      return;
+    }
     if (this.initialBeanId.length > 0) {
       this.selectedBeanId = this.initialBeanId;
       this.refreshBeans();
+    }
+    this.syncDose();
+  }
+
+  private isEditing(): boolean {
+    return this.initialLogId.length > 0;
+  }
+
+  private plainNumber(value: number): string {
+    if (value <= 0) {
+      return '';
+    }
+    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+  }
+
+  private loadLog(log: CoffeeLog): void {
+    this.date = log.date.length > 0 ? log.date : CoffeeLogVM.today();
+    if (log.time.length > 0) {
+      this.timeText = log.time;
+    }
+    this.drinkName = log.drinkName;
+    if (log.category >= 0) {
+      this.category = log.category;
+    }
+    const displayVolume: number = CoffeeLogRules.toDisplayVolume(log.volumeMl, log.volumeUnit);
+    this.volumeText = displayVolume > 0 ? `${displayVolume}` : '';
+    this.volumeUnit = log.volumeUnit;
+    this.temperature = log.temperature;
+    this.caffeineMg = log.caffeineMg;
+    this.sugarG = log.sugarG;
+    this.caloriesKcal = log.caloriesKcal;
+    this.costText = this.plainNumber(log.cost);
+    this.rating = log.rating;
+    this.note = log.note;
+    this.template = log.template;
+    this.selectedBeanId = log.beanId;
+    this.originalBeanId = log.beanId;
+    this.originalDoseGrams = log.doseGrams;
+    this.refreshBeans();
+    if (log.doseGrams > 0) {
+      this.doseText = Math.round(log.doseGrams).toString();
+    } else {
+      this.syncDose();
     }
   }
 
@@ -435,6 +493,43 @@ export struct CoffeeLogEditPage {
     return bean === null ? 0 : Math.floor(BeanRules.remainOf(bean));
   }
 
+  /** 可用的剩余空间：编辑同一条记录时，原记录占用的豆量会在保存时先退回。 */
+  private availableRemain(): number {
+    const bean: Bean | null = this.selectedBean();
+    if (bean === null) {
+      return 0;
+    }
+    let remain: number = BeanRules.remainOf(bean);
+    if (this.isEditing() && bean.id === this.originalBeanId && this.originalDoseGrams > 0) {
+      remain = Math.min(bean.grams, remain + this.originalDoseGrams);
+    }
+    return Math.floor(remain);
+  }
+
+  private doseValue(): number {
+    const value: number = Number(this.doseText);
+    return Number.isNaN(value) ? 0 : Math.max(0, value);
+  }
+
+  private doseRemain(): number {
+    return Math.max(0, this.availableRemain() - this.doseValue());
+  }
+
+  /** 选中豆子后优先按该豆「萃取参数 · 豆重」预填；编辑同豆时沿用原记录豆量。 */
+  private syncDose(): void {
+    const bean: Bean | null = this.selectedBean();
+    if (bean === null) {
+      this.doseText = CoffeeLogRules.DEFAULT_DOSE_GRAMS.toString();
+      return;
+    }
+    const sameAsOriginal: boolean = this.isEditing() && bean.id === this.originalBeanId &&
+      this.originalDoseGrams > 0;
+    const suggested: number = sameAsOriginal
+      ? Math.round(this.originalDoseGrams)
+      : (bean.doseGrams > 0 ? Math.round(bean.doseGrams) : CoffeeLogRules.DEFAULT_DOSE_GRAMS);
+    this.doseText = Math.min(suggested, this.availableRemain()).toString();
+  }
+
   private beanOptions(): SelectOption[] {
     const options: SelectOption[] = [];
     options.push({ value: $r('app.string.coffeeLogBeanNone') });
@@ -456,10 +551,12 @@ export struct CoffeeLogEditPage {
   private onBeanSelected(index: number): void {
     if (index <= 0) {
       this.selectedBeanId = '';
+      this.syncDose();
       return;
     }
     if (index - 1 < this.beans.length) {
       this.selectedBeanId = this.beans[index - 1].id;
+      this.syncDose();
     }
   }
 
@@ -470,14 +567,25 @@ export struct CoffeeLogEditPage {
       return;
     }
     const bean: Bean | null = this.selectedBean();
+    const dose: number = bean === null ? 0 : this.doseValue();
+    if (bean !== null) {
+      if (dose <= 0) {
+        this.toast($r('app.string.coffeeLogDoseRequired'));
+        return;
+      }
+      if (dose > this.availableRemain()) {
+        this.toast($r('app.string.coffeeLogDoseExceeds'));
+        return;
+      }
+    }
     const drinkName: string = this.drinkName.trim();
     const fallbackName: string = bean === null ? '' : bean.name;
     const log: CoffeeLog = new CoffeeLog(
-      `${Date.now()}`,
+      this.isEditing() ? this.initialLogId : `${Date.now()}`,
       this.date,
       bean === null ? '' : bean.id,
       fallbackName,
-      bean === null ? 0 : CoffeeLogRules.DEFAULT_DOSE_GRAMS,
+      dose,
       Math.max(0, this.caffeineMg),
       Math.max(0, this.sugarG),
       Math.max(0, this.caloriesKcal),
@@ -492,8 +600,16 @@ export struct CoffeeLogEditPage {
       this.note.trim(),
       this.template
     );
-    CoffeeLogVM.add(log);
-    this.toast($r('app.string.coffeeLogSaved'));
+    if (this.isEditing()) {
+      if (!CoffeeLogVM.update(log)) {
+        this.toast($r('app.string.coffeeLogMissing'));
+        return;
+      }
+      this.toast($r('app.string.coffeeLogUpdated'));
+    } else {
+      CoffeeLogVM.add(log);
+      this.toast($r('app.string.coffeeLogSaved'));
+    }
     AppNav.back();
   }
 
@@ -951,8 +1067,47 @@ export struct CoffeeLogEditPage {
             this.onBeanSelected(index);
           })
 
+        if (this.isEditing() && this.selectedBeanId === this.originalBeanId &&
+          this.originalDoseGrams > 0) {
+          Text($r('app.string.coffeeLogEditRefundHint', Math.round(this.originalDoseGrams)))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.ACCENT)
+            .width('100%')
+        }
+
         if (this.selectedBean() !== null) {
-          Text($r('app.string.coffeeLogBeanDeduct', CoffeeLogRules.DEFAULT_DOSE_GRAMS))
+          Row({ space: AppTheme.SPACE_SM }) {
+            Text($r('app.string.coffeeLogDose'))
+              .fontSize(AppTheme.FONT_BODY)
+              .fontColor(AppTheme.TEXT_PRIMARY)
+              .layoutWeight(1)
+            TextInput({ text: this.doseText, placeholder: '18' })
+              .type(InputType.Number)
+              .height(AppTheme.FIELD_HEIGHT)
+              .width(96)
+              .textAlign(TextAlign.End)
+              .fontSize(AppTheme.FONT_BODY)
+              .fontColor(AppTheme.TEXT_PRIMARY)
+              .placeholderColor(AppTheme.TEXT_TERTIARY)
+              .caretColor(AppTheme.ACCENT)
+              .backgroundColor(AppTheme.GAUGE_TRACK)
+              .borderRadius(AppTheme.SPACE_MD)
+              .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
+              .onChange((text: string) => {
+                this.doseText = text;
+              })
+            Text('g')
+              .fontSize(AppTheme.FONT_CAPTION)
+              .fontColor(AppTheme.TEXT_TERTIARY)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
+          Text($r('app.string.coffeeLogBeanDeduct', this.doseValue()))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.TEXT_TERTIARY)
+            .width('100%')
+          Text($r('app.string.coffeeLogDoseRemain', this.doseRemain()))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.TEXT_TERTIARY)
             .width('100%')
@@ -1035,8 +1190,16 @@ export struct CoffeeLogEditPage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  private pageTitle(): Resource {
+    return this.isEditing() ? $r('app.string.coffeeLogEditTitle') : $r('app.string.coffeeLogTitle');
+  }
+
+  private saveLabel(): Resource {
+    return this.isEditing() ? $r('app.string.coffeeLogUpdate') : $r('app.string.coffeeLogSave');
+  }
+
   private titleBarOptions(): Record<string, Object> {
-    return immersiveTitleBar($r('app.string.coffeeLogTitle'), [
+    return immersiveTitleBar(this.pageTitle(), [
       titleBarAction($r('app.string.coffeeLogTemplate'),
         this.template ? $r('sys.symbol.bookmark_fill') : $r('sys.symbol.bookmark'), () => {
           this.template = !this.template;
@@ -1072,7 +1235,7 @@ export struct CoffeeLogEditPage {
         .backgroundColor(AppTheme.BG)
 
         Column() {
-          Button($r('app.string.coffeeLogSave'))
+          Button(this.saveLabel())
             .width('100%')
             .height(AppTheme.RECOMMENDED_TOUCH)
             .fontSize(AppTheme.FONT_TITLE)

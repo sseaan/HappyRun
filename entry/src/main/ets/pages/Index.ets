@@ -102,6 +102,8 @@ struct Index {
       BeanEditPage({ beanId: this.routeParam(param) })
     } else if (name === AppRoutes.COFFEE_LOG_ADD) {
       CoffeeLogEditPage({ initialBeanId: this.routeParam(param) })
+    } else if (name === AppRoutes.COFFEE_LOG_EDIT) {
+      CoffeeLogEditPage({ initialLogId: this.routeParam(param) })
     } else if (name === AppRoutes.MORE_SETTINGS) {
       MoreSettingsPage()
     } else if (name === AppRoutes.APPOINTMENT) {

@@ -34,6 +34,7 @@ export class CoffeeLog {
   beanId: string;
   /** 豆子名称快照（豆子被删除后记录仍可读）。 */
   beanName: string;
+  /** 本次使用的豆量（克）；关联豆子时按此扣减剩余。 */
   doseGrams: number;
   caffeineMg: number;
   sugarG: number;
@@ -96,7 +97,7 @@ export class CoffeeLog {
 }
 
 export class CoffeeLogRules {
-  /** 未关联豆子时，一杯的默认粉量（关联豆子后按此扣减剩余）。 */
+  /** 关联豆子时预填的默认使用豆量（克），保存前可修改。 */
   static readonly DEFAULT_DOSE_GRAMS: number = 18;
   static readonly ML_PER_OZ: number = 29.5735;
   static readonly SUGAR_MAX: number = 50;

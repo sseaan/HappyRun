@@ -1,4 +1,5 @@
 import { AppTheme } from '../common/AppTheme';
+import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { BeanRules } from '../domain/bean';
 import { CoffeeCategory, CoffeeLimits, CoffeeLog, CoffeeLogRules, DrinkTemperature, IntakeTotals, VolumeUnit } from '../domain/coffee-log';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
@@ -1093,16 +1094,30 @@ export struct StatsPage {
         .align(Alignment.TopStart)
 
         Divider().color(AppTheme.DIVIDER)
-        Text($r('app.string.recordDetailDelete'))
-          .fontSize(AppTheme.FONT_BODY)
-          .fontColor(AppTheme.ERROR)
-          .height(AppTheme.RECOMMENDED_TOUCH)
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .onClick(() => {
-            this.confirmDelete(this.detailLog);
-          })
-          .margin({ bottom: this.bottomInset() })
+        Row() {
+          Text($r('app.string.recordDetailEdit'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.ACCENT)
+            .height(AppTheme.RECOMMENDED_TOUCH)
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              const logId: string = this.detailLog.id;
+              this.detailVisible = false;
+              AppNav.push(AppRoutes.COFFEE_LOG_EDIT, logId);
+            })
+          Text($r('app.string.recordDetailDelete'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.ERROR)
+            .height(AppTheme.RECOMMENDED_TOUCH)
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+            .onClick(() => {
+              this.confirmDelete(this.detailLog);
+            })
+        }
+        .width('100%')
+        .margin({ bottom: this.bottomInset() })
       }
       .width('100%')
       .height('46%')

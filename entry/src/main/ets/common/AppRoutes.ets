@@ -23,6 +23,8 @@ export class AppRoutes {
   static readonly BEAN_EDIT: string = 'bean-edit';
   /** 添加咖啡记录（param 为可选 Bean id，用于「记一杯」预选豆子）。 */
   static readonly COFFEE_LOG_ADD: string = 'coffee-log-add';
+  /** 编辑咖啡记录（param 为 CoffeeLog id）。 */
+  static readonly COFFEE_LOG_EDIT: string = 'coffee-log-edit';
 }
 
 /** One navigation target shown by the temporary M0 scaffold panel. */
