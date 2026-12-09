@@ -32,15 +32,23 @@ const FIELD_ORIGIN: number = 4;
 const FIELD_ESTATE: number = 5;
 const FIELD_VARIETY: number = 6;
 const FIELD_ALTITUDE: number = 7;
-const FIELD_REMAIN: number = 8;
+const FIELD_CONSUMED: number = 8;
+const DAY_REST: number = 0;
+const DAY_PEAK: number = 1;
 const FIELD_ROASTER: number = 9;
 const FIELD_BLEND: number = 10;
+const FIELD_DOSE: number = 11;
+const FIELD_YIELD: number = 12;
+const FIELD_BREW_SECONDS: number = 13;
+const FIELD_WATER_TEMP: number = 14;
+const FIELD_GRINDER: number = 15;
+const FIELD_FLOW: number = 16;
 
 /**
  * 豆子新增 / 编辑表单。
  *
  * 字段顺序与豆仓首页展示顺序一致：基本信息 → 规格与价格（实时算克价）
- * → 产地 → 处理与烘焙 → 养豆 / 赏味（实时预览时间条）→ 风味。
+ * → 萃取参数 → 产地 → 处理与烘焙 → 养豆 / 赏味（实时预览时间条）→ 风味。
  * 作为二级页面（NavDestination）打开；保存走标题栏右侧动作，返回走 HDS 原生返回键。
  */
 @Component
@@ -52,7 +60,7 @@ export struct BeanEditPage {
   private originalImageUri: string = '';
   @State private name: string = '';
   @State private gramsText: string = '';
-  @State private remainText: string = '';
+  @State private consumedText: string = '';
   @State private priceText: string = '';
   @State private origin: string = '';
   @State private roast: number = RoastLevel.MEDIUM;
@@ -71,6 +79,12 @@ export struct BeanEditPage {
   @State private composition: number = BeanComposition.SOE;
   @State private restDays: number = BeanRules.DEFAULT_REST_DAYS;
   @State private peakDays: number = BeanRules.DEFAULT_PEAK_DAYS;
+  @State private doseText: string = '';
+  @State private yieldText: string = '';
+  @State private brewSecondsText: string = '';
+  @State private waterTempText: string = '';
+  @State private grinderText: string = '';
+  @State private flowText: string = '';
   @State private flavorDraft: string = '';
 
   private categoryOptions: number[] = [BeanCategory.POUR_OVER, BeanCategory.ESPRESSO];
@@ -96,7 +110,7 @@ export struct BeanEditPage {
       if (bean !== null) {
         this.name = bean.name;
         this.gramsText = this.plainNumber(bean.grams);
-        this.remainText = bean.remainGrams.toString();
+        this.consumedText = this.plainNumber(Math.max(0, bean.grams - BeanRules.remainOf(bean)));
         this.priceText = this.plainNumber(bean.price);
         this.origin = bean.origin;
         this.roast = bean.roast;
@@ -113,8 +127,16 @@ export struct BeanEditPage {
         this.flavors = this.copyStrings(bean.flavors);
         this.category = bean.category;
         this.composition = bean.composition;
-        this.restDays = bean.restDays;
-        this.peakDays = bean.peakDays;
+        this.restDays = this.clampDays(bean.restDays, BeanRules.REST_DAYS_MIN,
+          BeanRules.REST_DAYS_MAX, BeanRules.DEFAULT_REST_DAYS);
+        this.peakDays = this.clampDays(bean.peakDays, BeanRules.PEAK_DAYS_MIN,
+          BeanRules.PEAK_DAYS_MAX, BeanRules.DEFAULT_PEAK_DAYS);
+        this.doseText = this.plainNumber(bean.doseGrams);
+        this.yieldText = this.plainNumber(bean.yieldGrams);
+        this.brewSecondsText = this.plainNumber(bean.extractionSeconds);
+        this.waterTempText = this.plainNumber(bean.waterTempC);
+        this.grinderText = this.plainNumber(bean.grinderSetting);
+        this.flowText = this.plainNumber(bean.flowRate);
         this.imageUri = bean.imageUri;
         this.originalImageUri = bean.imageUri;
       }
@@ -177,16 +199,71 @@ export struct BeanEditPage {
     return Number.isNaN(value) ? 0 : value;
   }
 
-  /** 剩余克数：留空视为整包，超出总量则截到总量。 */
-  private remainValue(): number {
-    if (this.remainText.trim().length === 0) {
-      return this.gramsValue();
+  /** 选填的萃取参数：空/非法/负数均按 0（未记录）处理。 */
+  private optionalNumber(text: string): number {
+    if (text.trim().length === 0) {
+      return 0;
     }
-    const value: number = Number(this.remainText);
+    const value: number = Number(text);
+    return Number.isNaN(value) ? 0 : Math.max(0, value);
+  }
+
+  /** 累计已减少克数：留空视为 0，超过整包则截到整包。 */
+  private consumedValue(): number {
+    if (this.consumedText.trim().length === 0) {
+      return 0;
+    }
+    const value: number = Number(this.consumedText);
     if (Number.isNaN(value)) {
-      return this.gramsValue();
+      return 0;
     }
     return Math.max(0, Math.min(this.gramsValue(), value));
+  }
+
+  /** 剩余克数由「整包 − 累计已减少」实时换算，不再单独输入。 */
+  private remainValue(): number {
+    return Math.max(0, this.gramsValue() - this.consumedValue());
+  }
+
+  private formatGrams(value: number): string {
+    const rounded: number = Math.round(value * 10) / 10;
+    return Number.isInteger(rounded) ? rounded.toString() : rounded.toFixed(1);
+  }
+
+  private dayValue(kind: number): number {
+    return kind === DAY_REST ? this.restDays : this.peakDays;
+  }
+
+  private clampDays(value: number, min: number, max: number, fallback: number): number {
+    if (Number.isNaN(value)) {
+      return fallback;
+    }
+    return Math.max(min, Math.min(max, value));
+  }
+
+  private dayMin(kind: number): number {
+    return kind === DAY_REST ? BeanRules.REST_DAYS_MIN : BeanRules.PEAK_DAYS_MIN;
+  }
+
+  private dayMax(kind: number): number {
+    return kind === DAY_REST ? BeanRules.REST_DAYS_MAX : BeanRules.PEAK_DAYS_MAX;
+  }
+
+  private canStepDay(kind: number, delta: number): boolean {
+    const next: number = this.dayValue(kind) + delta;
+    return next >= this.dayMin(kind) && next <= this.dayMax(kind);
+  }
+
+  private stepDay(kind: number, delta: number): void {
+    if (!this.canStepDay(kind, delta)) {
+      return;
+    }
+    const next: number = this.dayValue(kind) + delta;
+    if (kind === DAY_REST) {
+      this.restDays = next;
+    } else {
+      this.peakDays = next;
+    }
   }
 
   private perGramText(): string {
@@ -392,12 +469,24 @@ export struct BeanEditPage {
       this.variety = text;
     } else if (field === FIELD_ALTITUDE) {
       this.altitude = text;
-    } else if (field === FIELD_REMAIN) {
-      this.remainText = text;
+    } else if (field === FIELD_CONSUMED) {
+      this.consumedText = text;
     } else if (field === FIELD_ROASTER) {
       this.roaster = text;
     } else if (field === FIELD_BLEND) {
       this.blendComponents = text;
+    } else if (field === FIELD_DOSE) {
+      this.doseText = text;
+    } else if (field === FIELD_YIELD) {
+      this.yieldText = text;
+    } else if (field === FIELD_BREW_SECONDS) {
+      this.brewSecondsText = text;
+    } else if (field === FIELD_WATER_TEMP) {
+      this.waterTempText = text;
+    } else if (field === FIELD_GRINDER) {
+      this.grinderText = text;
+    } else if (field === FIELD_FLOW) {
+      this.flowText = text;
     }
   }
 
@@ -457,6 +546,10 @@ export struct BeanEditPage {
     if (stateChanged) {
       events.push(new StorageEvent(BeanRules.nowStamp(), this.storageOpened, this.storageRefrigerated));
     }
+    const restDays: number = this.clampDays(this.restDays, BeanRules.REST_DAYS_MIN,
+      BeanRules.REST_DAYS_MAX, BeanRules.DEFAULT_REST_DAYS);
+    const peakDays: number = this.clampDays(this.peakDays, BeanRules.PEAK_DAYS_MIN,
+      BeanRules.PEAK_DAYS_MAX, BeanRules.DEFAULT_PEAK_DAYS);
     const bean: Bean = new Bean(
       this.beanId.length > 0 ? this.beanId : this.draftId,
       name,
@@ -473,14 +566,20 @@ export struct BeanEditPage {
       this.copyStrings(this.flavors),
       this.category,
       this.composition,
-      this.restDays,
-      this.peakDays,
+      restDays,
+      peakDays,
       this.imageUri,
       this.roaster.trim(),
       this.blendComponents.trim(),
       this.storageOpened,
       this.storageRefrigerated,
-      events
+      events,
+      this.optionalNumber(this.doseText),
+      this.optionalNumber(this.yieldText),
+      this.optionalNumber(this.brewSecondsText),
+      this.optionalNumber(this.waterTempText),
+      this.optionalNumber(this.grinderText),
+      this.optionalNumber(this.flowText)
     );
     BeanVM.upsert(bean);
     if (this.originalImageUri.length > 0 && this.originalImageUri !== this.imageUri) {
@@ -688,8 +787,8 @@ export struct BeanEditPage {
         .layoutWeight(1)
 
         Column() {
-          this.textInputField($r('app.string.beanRemainLabel'), this.remainText,
-            $r('app.string.beanRemainHint'), FIELD_REMAIN, InputType.Number)
+          this.textInputField($r('app.string.beanConsumedLabel'), this.consumedText,
+            $r('app.string.beanConsumedHint'), FIELD_CONSUMED, InputType.NUMBER_DECIMAL)
         }
         .layoutWeight(1)
 
@@ -703,6 +802,19 @@ export struct BeanEditPage {
       .alignItems(VerticalAlign.Bottom)
 
       Divider().color(AppTheme.DIVIDER)
+
+      Row({ space: AppTheme.SPACE_SM }) {
+        Text($r('app.string.beanRemainComputed'))
+          .fontSize(AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .layoutWeight(1)
+        Text($r('app.string.beanGramsValue', this.formatGrams(this.remainValue())))
+          .fontSize(AppTheme.FONT_HEADING)
+          .fontWeight(AppTheme.WEIGHT_BOLD)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Bottom)
 
       Row({ space: AppTheme.SPACE_SM }) {
         Text($r('app.string.beanPricePerGramLabel'))
@@ -725,6 +837,66 @@ export struct BeanEditPage {
     .padding(AppTheme.CARD_PADDING)
     .backgroundColor(AppTheme.CARD_BG)
     .borderRadius(AppTheme.CARD_RADIUS)
+  }
+
+  @Builder
+  extractionCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Text($r('app.string.beanExtractionHint'))
+        .fontSize(AppTheme.FONT_TINY)
+        .fontColor(AppTheme.TEXT_TERTIARY)
+        .width('100%')
+
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.textInputField($r('app.string.beanDoseLabel'), this.doseText,
+            $r('app.string.beanDoseHint'), FIELD_DOSE, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanYieldLabel'), this.yieldText,
+            $r('app.string.beanYieldHint'), FIELD_YIELD, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.textInputField($r('app.string.beanExtractionTimeLabel'), this.brewSecondsText,
+            $r('app.string.beanExtractionTimeHint'), FIELD_BREW_SECONDS, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanWaterTempLabel'), this.waterTempText,
+            $r('app.string.beanWaterTempHint'), FIELD_WATER_TEMP, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+
+      Row({ space: AppTheme.SPACE_MD }) {
+        Column() {
+          this.textInputField($r('app.string.beanGrindLabel'), this.grinderText,
+            $r('app.string.beanGrindHint'), FIELD_GRINDER, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+
+        Column() {
+          this.textInputField($r('app.string.beanFlowLabel'), this.flowText,
+            $r('app.string.beanFlowHint'), FIELD_FLOW, InputType.NUMBER_DECIMAL)
+        }
+        .layoutWeight(1)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -754,7 +926,7 @@ export struct BeanEditPage {
 
         Column() {
           this.textInputField($r('app.string.beanAltitudeLabel'), this.altitude,
-            $r('app.string.beanAltitudeHint'), FIELD_ALTITUDE, InputType.Number)
+            $r('app.string.beanAltitudeHint'), FIELD_ALTITUDE, InputType.Normal)
         }
         .layoutWeight(1)
       }
@@ -867,6 +1039,47 @@ export struct BeanEditPage {
   }
 
   @Builder
+  dayStepButton(kind: number, delta: number) {
+    Stack() {
+      SymbolGlyph(delta < 0 ? $r('sys.symbol.minus') : $r('sys.symbol.plus'))
+        .fontSize(AppTheme.ICON_SM)
+        .fontColor([this.canStepDay(kind, delta) ? AppTheme.TEXT_PRIMARY : AppTheme.TEXT_TERTIARY])
+    }
+    .width(AppTheme.MIN_TOUCH)
+    .height(AppTheme.MIN_TOUCH)
+    .borderRadius(AppTheme.MIN_TOUCH / 2)
+    .backgroundColor(AppTheme.GAUGE_TRACK)
+    .opacity(this.canStepDay(kind, delta) ? 1 : 0.4)
+    .enabled(this.canStepDay(kind, delta))
+    .clickEffect({ level: ClickEffectLevel.LIGHT, scale: AppTheme.PRESS_SCALE })
+    .accessibilityText(delta < 0 ? $r('app.string.beanDaysDecrease') : $r('app.string.beanDaysIncrease'))
+    .onClick(() => {
+      this.stepDay(kind, delta);
+    })
+  }
+
+  /** 每支豆子单独的养豆 / 赏味天数；数值在 Builder 内部读取，避免按值传参不刷新。 */
+  @Builder
+  dayStepper(kind: number, label: Resource) {
+    Row({ space: AppTheme.SPACE_SM }) {
+      Text(label)
+        .fontSize(AppTheme.FONT_BODY)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+        .layoutWeight(1)
+      this.dayStepButton(kind, -1)
+      Text($r('app.string.beanDaysValue', this.dayValue(kind)))
+        .fontSize(AppTheme.FONT_BODY)
+        .fontWeight(AppTheme.WEIGHT_MEDIUM)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+        .width(64)
+        .textAlign(TextAlign.Center)
+      this.dayStepButton(kind, 1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
   timelineCard() {
     Column({ space: AppTheme.SPACE_MD }) {
       Row({ space: AppTheme.SPACE_SM }) {
@@ -890,6 +1103,9 @@ export struct BeanEditPage {
       })
 
       Divider().color(AppTheme.DIVIDER)
+
+      this.dayStepper(DAY_REST, $r('app.string.beanRestDaysLabel'))
+      this.dayStepper(DAY_PEAK, $r('app.string.beanPeakDaysLabel'))
 
       Text($r('app.string.beanStageAutoHint'))
         .fontSize(AppTheme.FONT_TINY)
@@ -1013,6 +1229,8 @@ export struct BeanEditPage {
           this.storageCard()
           this.sectionTitle($r('app.string.beanSectionSpec'))
           this.specCard()
+          this.sectionTitle($r('app.string.beanSectionExtraction'))
+          this.extractionCard()
           this.sectionTitle($r('app.string.beanSectionOrigin'))
           this.originCard()
           this.sectionTitle($r('app.string.beanSectionProcess'))

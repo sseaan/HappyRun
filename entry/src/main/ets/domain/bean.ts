@@ -63,7 +63,7 @@ export class Bean {
   name: string;
   /** 整包克数。 */
   grams: number;
-  /** 剩余克数（新建咖啡记录时按粉量扣减）。 */
+  /** 剩余克数（整包 − 累计已减少；咖啡记录按使用豆量扣减）。 */
   remainGrams: number;
   price: number;
   origin: string;
@@ -76,7 +76,9 @@ export class Bean {
   flavors: string[];
   category: number;
   composition: number;
+  /** 这支豆子的养豆天数（可单独设置，默认 14）。 */
   restDays: number;
+  /** 这支豆子的赏味天数（可单独设置，默认 30）。 */
   peakDays: number;
   /** 豆子图片（应用沙箱 file:// URI；抠图后为透明 PNG）。 */
   imageUri: string;
@@ -90,6 +92,18 @@ export class Bean {
   storageRefrigerated: boolean;
   /** 存放状态变更时间轴（旧 → 新）。 */
   storageEvents: StorageEvent[];
+  /** 萃取参数：豆重（g），0 表示未记录。 */
+  doseGrams: number;
+  /** 萃取参数：液重（g），0 表示未记录。 */
+  yieldGrams: number;
+  /** 萃取参数：萃取时间（秒），0 表示未记录。 */
+  extractionSeconds: number;
+  /** 萃取参数：水温（摄氏度），0 表示未记录。 */
+  waterTempC: number;
+  /** 萃取参数：磨豆机刻度（界面显示为“磨粉粗细”），0 表示未记录。 */
+  grinderSetting: number;
+  /** 萃取参数：流速（按用户习惯记录，无强制单位），0 表示未记录。 */
+  flowRate: number;
 
   constructor(
     id: string,
@@ -114,7 +128,13 @@ export class Bean {
     blendComponents: string = '',
     storageOpened: boolean = false,
     storageRefrigerated: boolean = false,
-    storageEvents: StorageEvent[] = []
+    storageEvents: StorageEvent[] = [],
+    doseGrams: number = 0,
+    yieldGrams: number = 0,
+    extractionSeconds: number = 0,
+    waterTempC: number = 0,
+    grinderSetting: number = 0,
+    flowRate: number = 0
   ) {
     this.id = id;
     this.name = name;
@@ -139,6 +159,12 @@ export class Bean {
     this.storageOpened = storageOpened;
     this.storageRefrigerated = storageRefrigerated;
     this.storageEvents = storageEvents;
+    this.doseGrams = doseGrams;
+    this.yieldGrams = yieldGrams;
+    this.extractionSeconds = extractionSeconds;
+    this.waterTempC = waterTempC;
+    this.grinderSetting = grinderSetting;
+    this.flowRate = flowRate;
   }
 }
 
@@ -178,6 +204,11 @@ export class BeanRules {
   static readonly DEFAULT_REST_DAYS: number = 14;
   static readonly DEFAULT_PEAK_DAYS: number = 30;
   static readonly DECLINE_DAYS: number = 30;
+  /** 单支豆子可自定义的养豆 / 赏味天数范围。 */
+  static readonly REST_DAYS_MIN: number = 0;
+  static readonly REST_DAYS_MAX: number = 120;
+  static readonly PEAK_DAYS_MIN: number = 1;
+  static readonly PEAK_DAYS_MAX: number = 365;
 
   private static pad(value: number): string {
     return value < 10 ? `0${value}` : `${value}`;
@@ -283,6 +314,12 @@ export class BeanRules {
       return BeanStage.PEAK;
     }
     return BeanStage.DECLINED;
+  }
+
+  /** 是否记录了至少一项萃取参数。 */
+  static hasExtractionParameters(bean: Bean): boolean {
+    return bean.doseGrams > 0 || bean.yieldGrams > 0 || bean.extractionSeconds > 0 ||
+      bean.waterTempC > 0 || bean.grinderSetting > 0 || bean.flowRate > 0;
   }
 
   static effectiveDaysToRestEnd(bean: Bean, now: Date): number {

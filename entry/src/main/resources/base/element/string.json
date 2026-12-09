@@ -621,6 +621,18 @@
       "value": "克数（g）"
     },
     {
+      "name": "beanRemainComputed",
+      "value": "当前剩余"
+    },
+    {
+      "name": "beanConsumedHint",
+      "value": "累计值；剩余自动换算"
+    },
+    {
+      "name": "beanConsumedLabel",
+      "value": "已减少（g）"
+    },
+    {
       "name": "beanPriceLabel",
       "value": "价格（元）"
     },
@@ -653,6 +665,30 @@
       "value": "烘焙日期"
     },
     {
+      "name": "beanDaysValue",
+      "value": "%d 天"
+    },
+    {
+      "name": "beanDaysIncrease",
+      "value": "增加天数"
+    },
+    {
+      "name": "beanDaysDecrease",
+      "value": "减少天数"
+    },
+    {
+      "name": "beanPeakDaysLabel",
+      "value": "赏味天数"
+    },
+    {
+      "name": "beanRestDaysLabel",
+      "value": "养豆天数"
+    },
+    {
+      "name": "beanGramsValue",
+      "value": "%s g"
+    },
+    {
       "name": "beanFlavorLabel",
       "value": "风味描述"
     },
@@ -675,6 +711,62 @@
     {
       "name": "beanSectionSpec",
       "value": "规格与价格"
+    },
+    {
+      "name": "beanFlowHint",
+      "value": "例如：1.8 或设备档位 8"
+    },
+    {
+      "name": "beanFlowLabel",
+      "value": "流速"
+    },
+    {
+      "name": "beanGrindHint",
+      "value": "磨豆机刻度，例如：1.5"
+    },
+    {
+      "name": "beanGrindLabel",
+      "value": "磨粉粗细"
+    },
+    {
+      "name": "beanWaterTempHint",
+      "value": "例如：92"
+    },
+    {
+      "name": "beanWaterTempLabel",
+      "value": "水温（℃）"
+    },
+    {
+      "name": "beanExtractionTimeHint",
+      "value": "例如：28"
+    },
+    {
+      "name": "beanExtractionTimeLabel",
+      "value": "萃取时间（s）"
+    },
+    {
+      "name": "beanYieldHint",
+      "value": "例如：36"
+    },
+    {
+      "name": "beanYieldLabel",
+      "value": "液重（g）"
+    },
+    {
+      "name": "beanDoseHint",
+      "value": "例如：18"
+    },
+    {
+      "name": "beanDoseLabel",
+      "value": "豆重（g）"
+    },
+    {
+      "name": "beanExtractionHint",
+      "value": "选填，记录这支豆子的推荐或实际萃取配方"
+    },
+    {
+      "name": "beanSectionExtraction",
+      "value": "萃取参数"
     },
     {
       "name": "beanSectionOrigin",
@@ -810,7 +902,7 @@
     },
     {
       "name": "beanAltitudeHint",
-      "value": "例如：1900"
+      "value": "例如：1900 或 1200~1900"
     },
     {
       "name": "beanOriginHint",
@@ -827,14 +919,6 @@
     {
       "name": "roastMediumDark",
       "value": "中深烘"
-    },
-    {
-      "name": "beanRemainLabel",
-      "value": "剩余（g）"
-    },
-    {
-      "name": "beanRemainHint",
-      "value": "默认=克数"
     },
     {
       "name": "healthTitle",
@@ -1069,6 +1153,26 @@
       "value": "添加咖啡"
     },
     {
+      "name": "coffeeLogEditRefundHint",
+      "value": "编辑保存时先退回本记录的 %d g，再按新豆量扣减"
+    },
+    {
+      "name": "coffeeLogMissing",
+      "value": "记录不存在或已删除"
+    },
+    {
+      "name": "coffeeLogUpdated",
+      "value": "记录已更新"
+    },
+    {
+      "name": "coffeeLogUpdate",
+      "value": "保存修改"
+    },
+    {
+      "name": "coffeeLogEditTitle",
+      "value": "编辑咖啡"
+    },
+    {
       "name": "coffeeLogTimeSection",
       "value": "时间与名称"
     },
@@ -1209,6 +1313,22 @@
       "value": "保存后扣减 %d g"
     },
     {
+      "name": "coffeeLogDoseRemain",
+      "value": "扣减后剩余约 %d g"
+    },
+    {
+      "name": "coffeeLogDoseExceeds",
+      "value": "使用豆量不能超过豆子剩余克数"
+    },
+    {
+      "name": "coffeeLogDoseRequired",
+      "value": "请输入使用豆量"
+    },
+    {
+      "name": "coffeeLogDose",
+      "value": "使用豆量"
+    },
+    {
       "name": "coffeeLogSave",
       "value": "保存记录"
     },
@@ -1251,6 +1371,10 @@
     {
       "name": "recordDetailTitle",
       "value": "记录详情"
+    },
+    {
+      "name": "recordDetailEdit",
+      "value": "编辑记录"
     },
     {
       "name": "recordDetailDelete",
@@ -1446,7 +1570,39 @@
     },
     {
       "name": "beanStageAutoHint",
-      "value": "养豆期与赏味期按存放状态自动计算，无需手动设置"
+      "value": "阶段按烘焙日期与存放状态自动计算；养豆与赏味天数可按这支豆子单独设置"
+    },
+    {
+      "name": "beanDeductMenu",
+      "value": "减少克数"
+    },
+    {
+      "name": "beanDeductTitle",
+      "value": "减少克数"
+    },
+    {
+      "name": "beanDeductHint",
+      "value": "从当前剩余中扣减本次使用的克数"
+    },
+    {
+      "name": "beanDeductAmount",
+      "value": "本次减少"
+    },
+    {
+      "name": "beanDeductAfter",
+      "value": "扣减后剩余约 %d g"
+    },
+    {
+      "name": "beanDeductInvalid",
+      "value": "请输入 1 到剩余克数之间的数值"
+    },
+    {
+      "name": "beanDeductDone",
+      "value": "已减少 %d g"
+    },
+    {
+      "name": "beanDeductConfirm",
+      "value": "确认减少"
     },
     {
       "name": "beanDetailDelete",

@@ -10,12 +10,13 @@ export class BeanKeys {
  * 豆仓 ViewModel。
  *
  * 编码格式（持久化与 AppStorage 共用）：
- * - 一条记录 16 个字段，用 `|` 分隔；记录之间用 `;` 分隔；
+ * - 基础 16 个字段 + 扩展字段（当前共 29 个），用 `|` 分隔；记录之间用 `;` 分隔；
+ * - 新增字段只能追加在尾部；解码按长度取缺省值 0/空，兼容旧记录；
  * - 文本字段经 encodeURIComponent，因此 `|` / `;` / `,` 不会破坏结构；
  * - 数组字段（处理法、风味）内部用 `,` 连接。
  */
 export class BeanVM {
-  private static readonly FIELD_COUNT: number = 16;
+  private static readonly BASE_FIELD_COUNT: number = 16;
 
   static init(): void {
     if (AppStorage.get<string>(BeanKeys.DATA) === undefined) {
@@ -52,6 +53,11 @@ export class BeanVM {
     } catch (error) {
       return value;
     }
+  }
+
+  private static numberOr(value: string, fallback: number): number {
+    const parsed: number = Number(value);
+    return Number.isNaN(parsed) ? fallback : parsed;
   }
 
   private static encodeNumbers(values: number[]): string {
@@ -152,7 +158,13 @@ export class BeanVM {
         BeanVM.encodeText(bean.blendComponents),
         bean.storageOpened ? '1' : '0',
         bean.storageRefrigerated ? '1' : '0',
-        BeanVM.encodeEvents(bean.storageEvents)
+        BeanVM.encodeEvents(bean.storageEvents),
+        bean.doseGrams.toString(),
+        bean.yieldGrams.toString(),
+        bean.extractionSeconds.toString(),
+        bean.waterTempC.toString(),
+        bean.grinderSetting.toString(),
+        bean.flowRate.toString()
       ];
       records.push(fields.join('|'));
     }
@@ -168,12 +180,12 @@ export class BeanVM {
       const records: string[] = encoded.split(';');
       for (let index = 0; index < records.length; index++) {
         const fields: string[] = records[index].split('|');
-        if (fields.length < BeanVM.FIELD_COUNT) {
+        if (fields.length < BeanVM.BASE_FIELD_COUNT) {
           continue;
         }
         const grams: number = Number(fields[2]);
         // 旧数据没有第 17 个字段：剩余克数按整包处理。
-        const remainParsed: number = fields.length >= BeanVM.FIELD_COUNT + 1 ? Number(fields[16]) : grams;
+        const remainParsed: number = fields.length >= BeanVM.BASE_FIELD_COUNT + 1 ? Number(fields[16]) : grams;
         const remainGrams: number = Number.isNaN(remainParsed) ? grams : remainParsed;
         list.push(new Bean(
           BeanVM.decodeText(fields[0]),
@@ -193,12 +205,18 @@ export class BeanVM {
           Number(fields[13]),
           Number(fields[14]),
           Number(fields[15]),
-          fields.length >= BeanVM.FIELD_COUNT + 2 ? BeanVM.decodeText(fields[17]) : '',
-          fields.length >= BeanVM.FIELD_COUNT + 3 ? BeanVM.decodeText(fields[18]) : '',
-          fields.length >= BeanVM.FIELD_COUNT + 4 ? BeanVM.decodeText(fields[19]) : '',
-          fields.length >= BeanVM.FIELD_COUNT + 5 ? fields[20] === '1' : false,
-          fields.length >= BeanVM.FIELD_COUNT + 6 ? fields[21] === '1' : false,
-          fields.length >= BeanVM.FIELD_COUNT + 7 ? BeanVM.decodeEvents(fields[22]) : []
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 2 ? BeanVM.decodeText(fields[17]) : '',
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 3 ? BeanVM.decodeText(fields[18]) : '',
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 4 ? BeanVM.decodeText(fields[19]) : '',
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 5 ? fields[20] === '1' : false,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 6 ? fields[21] === '1' : false,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 7 ? BeanVM.decodeEvents(fields[22]) : [],
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 8 ? BeanVM.numberOr(fields[23], 0) : 0,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 9 ? BeanVM.numberOr(fields[24], 0) : 0,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 10 ? BeanVM.numberOr(fields[25], 0) : 0,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 11 ? BeanVM.numberOr(fields[26], 0) : 0,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 12 ? BeanVM.numberOr(fields[27], 0) : 0,
+          fields.length >= BeanVM.BASE_FIELD_COUNT + 13 ? BeanVM.numberOr(fields[28], 0) : 0
         ));
       }
     } catch (error) {
@@ -280,10 +298,7 @@ export class BeanVM {
       const bean: Bean = list[index];
       if (bean.id === beanId) {
         const remain: number = Math.max(0, BeanRules.remainOf(bean) - grams);
-        list[index] = new Bean(bean.id, bean.name, bean.grams, remain, bean.price, bean.origin,
-          bean.roast, bean.estate, bean.processes, bean.variety, bean.altitude, bean.roastDate,
-          bean.flavors, bean.category, bean.composition, bean.restDays, bean.peakDays, bean.imageUri,
-          bean.roaster, bean.blendComponents, bean.storageOpened, bean.storageRefrigerated, bean.storageEvents);
+        list[index] = BeanVM.withRemain(bean, remain);
         BeanVM.persist(list);
         return true;
       }
@@ -301,15 +316,22 @@ export class BeanVM {
       const bean: Bean = list[index];
       if (bean.id === beanId) {
         const remain: number = Math.min(bean.grams, BeanRules.remainOf(bean) + grams);
-        list[index] = new Bean(bean.id, bean.name, bean.grams, remain, bean.price, bean.origin,
-          bean.roast, bean.estate, bean.processes, bean.variety, bean.altitude, bean.roastDate,
-          bean.flavors, bean.category, bean.composition, bean.restDays, bean.peakDays, bean.imageUri,
-          bean.roaster, bean.blendComponents, bean.storageOpened, bean.storageRefrigerated, bean.storageEvents);
+        list[index] = BeanVM.withRemain(bean, remain);
         BeanVM.persist(list);
         return true;
       }
     }
     return false;
+  }
+
+  /** 只改剩余克数时完整复制其他字段，避免扩字段后扣减/退回丢失参数。 */
+  private static withRemain(bean: Bean, remain: number): Bean {
+    return new Bean(bean.id, bean.name, bean.grams, remain, bean.price, bean.origin,
+      bean.roast, bean.estate, bean.processes, bean.variety, bean.altitude, bean.roastDate,
+      bean.flavors, bean.category, bean.composition, bean.restDays, bean.peakDays, bean.imageUri,
+      bean.roaster, bean.blendComponents, bean.storageOpened, bean.storageRefrigerated,
+      bean.storageEvents, bean.doseGrams, bean.yieldGrams, bean.extractionSeconds,
+      bean.waterTempC, bean.grinderSetting, bean.flowRate);
   }
 
   static totalCount(): number {

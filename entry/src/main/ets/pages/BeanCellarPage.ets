@@ -922,7 +922,12 @@ export struct BeanCellarPage {
     .height(140)
     .backgroundColor(bean.imageUri.length > 0 ? Color.Transparent : AppTheme.ACCENT_SOFT)
     .borderRadius(AppTheme.SPACE_MD)
-    .shadow({ radius: 8, color: alphaColor('#000000', 0.10), offsetY: 3 })
+    // 抠图是透明 PNG：矩形投影会沿包围盒形成一圈灰色“卡片边框”，因此只给默认豆袋和普通图片投影。
+    .shadow({
+      radius: BeanImageService.isCutout(bean.imageUri) ? 0 : 8,
+      color: BeanImageService.isCutout(bean.imageUri) ? Color.Transparent : alphaColor('#000000', 0.10),
+      offsetY: BeanImageService.isCutout(bean.imageUri) ? 0 : 3
+    })
   }
 
   @Builder

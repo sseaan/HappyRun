@@ -22,6 +22,9 @@ export struct BeanDetailPage {
   @StorageProp('safeAreaBottomPx') safeAreaBottomPx: number = 0;
   @State private bean: Bean | null = null;
   @State private pageEpoch: boolean = false;
+  @State private deductVisible: boolean = false;
+  @State private deductBeanId: string = '';
+  @State private deductText: string = '18';
 
   aboutToAppear(): void {
     this.refresh();
@@ -112,6 +115,15 @@ export struct BeanDetailPage {
     return value.trim().length === 0 ? '—' : value;
   }
 
+  /** 萃取参数为 0/未记录时显示占位符；单位由字段标签携带。 */
+  private extractionNumber(value: number): string {
+    if (value <= 0) {
+      return '—';
+    }
+    const rounded: number = Math.round(value * 10) / 10;
+    return Number.isInteger(rounded) ? rounded.toString() : rounded.toFixed(1);
+  }
+
   private perGram(): string {
     const bean: Bean | null = this.bean;
     return bean === null ? '0.00' : BeanRules.pricePerGram(bean).toFixed(2);
@@ -142,12 +154,52 @@ export struct BeanDetailPage {
         }
       },
       {
+        value: $r('app.string.beanDeductMenu'),
+        action: () => {
+          this.openDeduct(bean);
+        }
+      },
+      {
         value: $r('app.string.beanDetailDelete'),
         action: () => {
           this.confirmDelete(bean);
         }
       }
     ];
+  }
+
+  private openDeduct(bean: Bean): void {
+    const remain: number = Math.floor(BeanRules.remainOf(bean));
+    this.deductBeanId = bean.id;
+    this.deductText = remain > 0 ? Math.min(18, remain).toString() : '';
+    this.deductVisible = true;
+  }
+
+  private deductValue(): number {
+    const value: number = Number(this.deductText);
+    return Number.isNaN(value) ? 0 : value;
+  }
+
+  private deductRemain(): number {
+    const bean: Bean | null = BeanVM.find(this.deductBeanId);
+    return bean === null ? 0 : Math.floor(BeanRules.remainOf(bean));
+  }
+
+  private confirmDeduct(): void {
+    const bean: Bean | null = BeanVM.find(this.deductBeanId);
+    if (bean === null) {
+      this.deductVisible = false;
+      return;
+    }
+    const grams: number = this.deductValue();
+    if (grams <= 0 || grams > BeanRules.remainOf(bean)) {
+      this.toast($r('app.string.beanDeductInvalid'));
+      return;
+    }
+    if (BeanVM.deduct(bean.id, grams)) {
+      this.deductVisible = false;
+      this.toast($r('app.string.beanDeductDone', grams));
+    }
   }
 
   private confirmDelete(bean: Bean): void {
@@ -569,6 +621,43 @@ export struct BeanDetailPage {
       .width('100%')
       .alignItems(VerticalAlign.Top)
 
+      if (BeanRules.hasExtractionParameters(bean)) {
+        Divider().color(AppTheme.DIVIDER)
+
+        Text($r('app.string.beanSectionExtraction'))
+          .fontSize(AppTheme.FONT_HEADING)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+          .width('100%')
+
+        Row() {
+          this.detailCell($r('sys.symbol.bag'), $r('app.string.beanDoseLabel'),
+            this.extractionNumber(bean.doseGrams))
+          this.detailCell($r('sys.symbol.cup_fill'), $r('app.string.beanYieldLabel'),
+            this.extractionNumber(bean.yieldGrams))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+
+        Row() {
+          this.detailCell($r('sys.symbol.clock'), $r('app.string.beanExtractionTimeLabel'),
+            this.extractionNumber(bean.extractionSeconds))
+          this.detailCell($r('sys.symbol.thermometer'), $r('app.string.beanWaterTempLabel'),
+            this.extractionNumber(bean.waterTempC))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+
+        Row() {
+          this.detailCell($r('sys.symbol.gearshape'), $r('app.string.beanGrindLabel'),
+            this.extractionNumber(bean.grinderSetting))
+          this.detailCell($r('sys.symbol.drop'), $r('app.string.beanFlowLabel'),
+            this.extractionNumber(bean.flowRate))
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }
+
       Divider().color(AppTheme.DIVIDER)
 
       Text($r('app.string.beanDetailRoastInfo'))
@@ -644,6 +733,133 @@ export struct BeanDetailPage {
   }
 
   @Builder
+  deductHandle() {
+    Row() {
+      Row()
+        .width(AppTheme.SHEET_HANDLE_WIDTH)
+        .height(AppTheme.SHEET_HANDLE_HEIGHT)
+        .borderRadius(AppTheme.SHEET_HANDLE_HEIGHT / 2)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+    }
+    .width('100%')
+    .height(AppTheme.SPACE_XL)
+    .justifyContent(FlexAlign.Center)
+  }
+
+  @Builder
+  deductSheet() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Row()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(AppTheme.SCRIM)
+        .onClick(() => {
+          this.deductVisible = false;
+        })
+
+      Column({ space: AppTheme.SPACE_MD }) {
+        this.deductHandle()
+        Row({ space: AppTheme.SPACE_SM }) {
+          Text($r('app.string.beanDeductTitle'))
+            .fontSize(AppTheme.FONT_TITLE)
+            .fontWeight(AppTheme.WEIGHT_MEDIUM)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+            .layoutWeight(1)
+          Stack() {
+            SymbolGlyph($r('sys.symbol.xmark'))
+              .fontSize(AppTheme.ICON_MD)
+              .fontColor([AppTheme.TEXT_SECONDARY])
+          }
+          .width(AppTheme.MIN_TOUCH)
+          .height(AppTheme.MIN_TOUCH)
+          .borderRadius(AppTheme.MIN_TOUCH / 2)
+          .backgroundColor(AppTheme.GAUGE_TRACK)
+          .accessibilityText($r('app.string.cancelTitle'))
+          .onClick(() => {
+            this.deductVisible = false;
+          })
+        }
+        .width('100%')
+
+        Text($r('app.string.beanDeductHint'))
+          .fontSize(AppTheme.FONT_TINY)
+          .fontColor(AppTheme.TEXT_TERTIARY)
+          .width('100%')
+
+        Row({ space: AppTheme.SPACE_SM }) {
+          Text($r('app.string.beanRemainShort', this.deductRemain()))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.TEXT_SECONDARY)
+            .layoutWeight(1)
+          Text($r('app.string.beanDeductAmount'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+          TextInput({ text: this.deductText, placeholder: '18' })
+            .type(InputType.Number)
+            .height(AppTheme.FIELD_HEIGHT)
+            .width(96)
+            .textAlign(TextAlign.End)
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+            .placeholderColor(AppTheme.TEXT_TERTIARY)
+            .caretColor(AppTheme.ACCENT)
+            .backgroundColor(AppTheme.GAUGE_TRACK)
+            .borderRadius(AppTheme.SPACE_MD)
+            .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
+            .onChange((text: string) => {
+              this.deductText = text;
+            })
+          Text('g')
+            .fontSize(AppTheme.FONT_CAPTION)
+            .fontColor(AppTheme.TEXT_TERTIARY)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Text($r('app.string.beanDeductAfter', Math.max(0, this.deductRemain() - this.deductValue())))
+          .fontSize(AppTheme.FONT_CAPTION)
+          .fontColor(AppTheme.ACCENT)
+          .width('100%')
+
+        Row({ space: AppTheme.SPACE_MD }) {
+          Button($r('app.string.cancelTitle'))
+            .layoutWeight(1)
+            .height(AppTheme.RECOMMENDED_TOUCH)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+            .backgroundColor(AppTheme.GAUGE_TRACK)
+            .borderRadius(AppTheme.RECOMMENDED_TOUCH / 2)
+            .onClick(() => {
+              this.deductVisible = false;
+            })
+          Button($r('app.string.beanDeductConfirm'))
+            .layoutWeight(1)
+            .height(AppTheme.RECOMMENDED_TOUCH)
+            .fontColor(AppTheme.ON_ACCENT)
+            .backgroundColor(AppTheme.ACCENT)
+            .borderRadius(AppTheme.RECOMMENDED_TOUCH / 2)
+            .onClick(() => {
+              this.confirmDeduct();
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding({
+        left: AppTheme.PAGE_PADDING,
+        right: AppTheme.PAGE_PADDING,
+        top: AppTheme.SPACE_SM,
+        bottom: this.bottomInset() + AppTheme.SPACE_LG
+      })
+      .backgroundColor(AppTheme.CARD_BG)
+      .borderRadius({ topLeft: AppTheme.SHEET_RADIUS, topRight: AppTheme.SHEET_RADIUS })
+      .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
+        .animation({ duration: 250, curve: Curve.EaseOut }))
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
   missingContent() {
     Column({ space: AppTheme.SPACE_MD }) {
       Row() {
@@ -704,6 +920,13 @@ export struct BeanDetailPage {
       .width('100%')
       .height('100%')
       .backgroundColor(AppTheme.BG)
+      .bindContentCover(this.deductVisible, this.deductSheet, {
+        backgroundColor: Color.Transparent,
+        modalTransition: ModalTransition.NONE,
+        onDisappear: () => {
+          this.deductVisible = false;
+        }
+      })
     }
     .hideTitleBar(true)
     .systemTransition(NavigationSystemTransitionType.SLIDE_RIGHT)
