@@ -1,5 +1,6 @@
 import { BeanRules } from '../domain/bean';
-import { CoffeeLog, IntakeTotals } from '../domain/coffee-log';
+import { CoffeeLog, CoffeeLogRules, IntakeTotals } from '../domain/coffee-log';
+import { StickerImageService } from '../services/sticker-image';
 import { StorageService } from '../services/storage';
 import { BeanVM } from './BeanVM';
 
@@ -12,12 +13,13 @@ export class CoffeeLogKeys {
 /**
  * 咖啡摄入记录 ViewModel。
  *
- * 编码：基础 8 个字段 + 饮品/容量/评分等扩展字段（共 18 个），用 `|` 分隔；文本经 encodeURIComponent。
- * 旧记录缺少扩展字段时按默认值解码。新增记录关联豆子时按粉量扣减豆仓剩余，删除时退回。
+ * 编码：基础 8 个字段 + 饮品/容量/评分等扩展字段（共 18 个）+ 照片贴纸 2 个字段（共 20 个），
+ * 用 `|` 分隔；文本经 encodeURIComponent。旧记录缺少字段时按默认值解码。新增记录关联豆子时按粉量扣减豆仓剩余，删除时退回。
  */
 export class CoffeeLogVM {
   private static readonly FIELD_COUNT: number = 8;
   private static readonly FULL_FIELD_COUNT: number = 18;
+  private static readonly STICKER_FIELD_COUNT: number = 20;
 
   static init(): void {
     if (AppStorage.get<string>(CoffeeLogKeys.DATA) === undefined) {
@@ -83,7 +85,9 @@ export class CoffeeLogVM {
         log.cost.toString(),
         log.rating.toString(),
         CoffeeLogVM.encodeText(log.note),
-        log.template ? '1' : '0'
+        log.template ? '1' : '0',
+        CoffeeLogVM.encodeText(log.imageUri),
+        log.imageScale.toString()
       ];
       records.push(fields.join('|'));
     }
@@ -104,6 +108,7 @@ export class CoffeeLogVM {
         }
         const beanName: string = CoffeeLogVM.decodeText(fields[3]);
         const full: boolean = fields.length >= CoffeeLogVM.FULL_FIELD_COUNT;
+        const sticker: boolean = fields.length >= CoffeeLogVM.STICKER_FIELD_COUNT;
         const drinkName: string = full ? CoffeeLogVM.decodeText(fields[9]) : '';
         const category: number = full ? CoffeeLogVM.numberOr(fields[10], -1) : -1;
         const volumeMl: number = full ? CoffeeLogVM.numberOr(fields[11], 0) : 0;
@@ -129,7 +134,9 @@ export class CoffeeLogVM {
           cost,
           rating,
           full ? CoffeeLogVM.decodeText(fields[16]) : '',
-          full && fields[17] === '1'
+          full && fields[17] === '1',
+          sticker ? CoffeeLogVM.decodeText(fields[18]) : '',
+          sticker ? CoffeeLogRules.clampStickerScale(CoffeeLogVM.numberOr(fields[19], 1)) : 1
         ));
       }
     } catch (error) {
@@ -150,6 +157,11 @@ export class CoffeeLogVM {
       }
     }
     return null;
+  }
+
+  /** 新建记录的 id（图片文件名复用同一 id）。 */
+  static newId(): string {
+    return `${Date.now()}`;
   }
 
   private static persist(list: CoffeeLog[]): void {
@@ -238,6 +250,9 @@ export class CoffeeLogVM {
     CoffeeLogVM.persist(next);
     if (removed.beanId.length > 0 && removed.doseGrams > 0) {
       BeanVM.restoreRemain(removed.beanId, removed.doseGrams);
+    }
+    if (removed.imageUri.length > 0) {
+      StickerImageService.remove(removed.imageUri);
     }
     return true;
   }

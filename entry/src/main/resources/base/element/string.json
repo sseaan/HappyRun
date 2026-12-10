@@ -1301,6 +1301,50 @@
       "value": "保存本页记录时同步保存，右上角可一键套用"
     },
     {
+      "name": "coffeeLogPhotoSection",
+      "value": "照片贴纸"
+    },
+    {
+      "name": "coffeeLogPhotoUpload",
+      "value": "添加咖啡照片"
+    },
+    {
+      "name": "coffeeLogPhotoHint",
+      "value": "自动抠出咖啡主体，生成贴纸"
+    },
+    {
+      "name": "coffeeLogPhotoChange",
+      "value": "更换照片"
+    },
+    {
+      "name": "coffeeLogPhotoRemove",
+      "value": "移除"
+    },
+    {
+      "name": "coffeeLogPhotoScale",
+      "value": "主体大小"
+    },
+    {
+      "name": "coffeeLogPhotoCutting",
+      "value": "正在识别咖啡主体…"
+    },
+    {
+      "name": "coffeeLogPhotoCutoutTag",
+      "value": "已抠图"
+    },
+    {
+      "name": "coffeeLogPhotoNotSelected",
+      "value": "未选择照片"
+    },
+    {
+      "name": "coffeeLogPhotoCutoutFailed",
+      "value": "未识别到咖啡主体，已使用原图"
+    },
+    {
+      "name": "coffeeLogPhotoCuttingWait",
+      "value": "正在抠图，请稍候"
+    },
+    {
       "name": "coffeeLogBeanLink",
       "value": "关联豆子（可选）"
     },

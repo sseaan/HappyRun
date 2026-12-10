@@ -13,6 +13,7 @@ import {
 } from '../domain/coffee-log';
 import { BeanVM } from '../viewmodels/BeanVM';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
+import { STICKER_PREFIX_COFFEE, StickerImageService } from '../services/sticker-image';
 
 const PRESET_CAFFEINE: number = 0;
 const PRESET_SUGAR: number = 1;
@@ -32,13 +33,16 @@ const UNIT_SEGMENT_HEIGHT: number = 40;
 const UNIT_CELL_HEIGHT: number = UNIT_SEGMENT_HEIGHT - SEGMENT_INSET * 2;
 /** 冰/热分段单元高度（与容量单位同一套内边距）。 */
 const TEMP_CELL_HEIGHT: number = AppTheme.FIELD_HEIGHT - SEGMENT_INSET * 2;
+/** 照片贴纸舞台高度；主体 100% 时的基准边长（放大到 140% 仍能放进舞台）。 */
+const STICKER_STAGE_HEIGHT: number = 220;
+const STICKER_BASE_SIZE: number = 150;
 
 /**
  * 添加咖啡记录（二级页面）。
  *
- * 参考图结构：时间与名称 → 品类与规格 → 咖啡/糖/热量 → 可选信息。
- * 去掉了照片贴纸；杯型改为手动容量并支持 ml/oz。
- * 咖啡因 / 糖 / 热量仍由用户手动调整，品类只负责填入参考值。
+ * 参考图结构：照片贴纸 → 时间与名称 → 品类与规格 → 咖啡/糖/热量 → 可选信息。
+ * 照片选完后自动抓主体抠成透明 PNG，只存沙箱路径；列表与月历直接复用这张贴纸。
+ * 杯型为手动容量并支持 ml/oz；咖啡因 / 糖 / 热量仍由用户手动调整。
  */
 @Component
 export struct CoffeeLogEditPage {
@@ -61,6 +65,15 @@ export struct CoffeeLogEditPage {
   @State private rating: number = 0;
   @State private note: string = '';
   @State private template: boolean = false;
+  /** 照片贴纸：沙箱路径（抠图后为透明 PNG）与主体大小倍率。 */
+  @State private imageUri: string = '';
+  @State private imageScale: number = 1;
+  @State private cuttingOut: boolean = false;
+  /** 新建记录的 id 在选图前就确定，图片文件名复用同一个 id。 */
+  private draftId: string = CoffeeLogVM.newId();
+  private originalImageUri: string = '';
+  /** 保存成功后置位，避免退出页面时把已入库的贴纸删掉。 */
+  private saved: boolean = false;
   @State private beans: Bean[] = [];
   @State private selectedBeanId: string = '';
   @State private doseText: string = CoffeeLogRules.DEFAULT_DOSE_GRAMS.toString();
@@ -100,6 +113,13 @@ export struct CoffeeLogEditPage {
     this.syncDose();
   }
 
+  aboutToDisappear(): void {
+    // 取消编辑时清掉本次新选/新抠的图片，不碰已入库的旧图。
+    if (!this.saved && this.imageUri.length > 0 && this.imageUri !== this.originalImageUri) {
+      StickerImageService.remove(this.imageUri);
+    }
+  }
+
   private isEditing(): boolean {
     return this.initialLogId.length > 0;
   }
@@ -135,6 +155,9 @@ export struct CoffeeLogEditPage {
     this.rating = log.rating;
     this.note = log.note;
     this.template = log.template;
+    this.imageUri = log.imageUri;
+    this.originalImageUri = log.imageUri;
+    this.imageScale = CoffeeLogRules.clampStickerScale(log.imageScale);
     this.selectedBeanId = log.beanId;
     this.originalBeanId = log.beanId;
     this.originalDoseGrams = log.doseGrams;
@@ -171,6 +194,45 @@ export struct CoffeeLogEditPage {
     } catch (error) {
       // Toast 属于可选反馈。
     }
+  }
+
+  private ownerId(): string {
+    return this.isEditing() ? this.initialLogId : this.draftId;
+  }
+
+  private async pickImage(): Promise<void> {
+    if (this.cuttingOut) {
+      return;
+    }
+    const original: string | null = await StickerImageService.pick(STICKER_PREFIX_COFFEE, this.ownerId());
+    if (original === null) {
+      this.toast($r('app.string.coffeeLogPhotoNotSelected'));
+      return;
+    }
+    this.imageUri = original;
+    this.cuttingOut = true;
+    const cutout: string | null = await StickerImageService.cutout(original, STICKER_PREFIX_COFFEE,
+      this.ownerId());
+    this.cuttingOut = false;
+    if (cutout !== null) {
+      this.imageUri = cutout;
+      StickerImageService.remove(original);
+    } else {
+      this.toast($r('app.string.coffeeLogPhotoCutoutFailed'));
+    }
+  }
+
+  private removeImage(): void {
+    this.imageUri = '';
+    this.imageScale = 1;
+  }
+
+  private stickerCutout(): boolean {
+    return StickerImageService.isCutout(this.imageUri);
+  }
+
+  private stickerPercent(): number {
+    return Math.round(this.imageScale * 100);
   }
 
   private dateParts(): number[] {
@@ -565,6 +627,10 @@ export struct CoffeeLogEditPage {
   }
 
   private saveLog(): void {
+    if (this.cuttingOut) {
+      this.toast($r('app.string.coffeeLogPhotoCuttingWait'));
+      return;
+    }
     const volume: number = this.volumeValue();
     if (volume <= 0) {
       this.toast($r('app.string.coffeeLogVolumeRequired'));
@@ -585,7 +651,7 @@ export struct CoffeeLogEditPage {
     const drinkName: string = this.drinkName.trim();
     const fallbackName: string = bean === null ? '' : bean.name;
     const log: CoffeeLog = new CoffeeLog(
-      this.isEditing() ? this.initialLogId : `${Date.now()}`,
+      this.isEditing() ? this.initialLogId : this.draftId,
       this.date,
       bean === null ? '' : bean.id,
       fallbackName,
@@ -602,7 +668,9 @@ export struct CoffeeLogEditPage {
       this.costValue(),
       this.rating,
       this.note.trim(),
-      this.template
+      this.template,
+      this.imageUri,
+      CoffeeLogRules.clampStickerScale(this.imageScale)
     );
     if (this.isEditing()) {
       if (!CoffeeLogVM.update(log)) {
@@ -614,6 +682,10 @@ export struct CoffeeLogEditPage {
       CoffeeLogVM.add(log);
       this.toast($r('app.string.coffeeLogSaved'));
     }
+    if (this.originalImageUri.length > 0 && this.originalImageUri !== this.imageUri) {
+      StickerImageService.remove(this.originalImageUri);
+    }
+    this.saved = true;
     AppNav.back();
   }
 
@@ -762,6 +834,141 @@ export struct CoffeeLogEditPage {
         .fontSize(AppTheme.FONT_TINY)
         .fontColor(AppTheme.TEXT_TERTIARY)
         .width('100%')
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  photoCard() {
+    Column({ space: AppTheme.SPACE_MD }) {
+      Row({ space: AppTheme.SPACE_XS }) {
+        Text($r('app.string.coffeeLogPhotoSection'))
+          .fontSize(AppTheme.FONT_TITLE)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+        Blank()
+        if (this.imageUri.length > 0 && this.stickerCutout()) {
+          Text($r('app.string.coffeeLogPhotoCutoutTag'))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.ACCENT)
+            .padding({ left: AppTheme.SPACE_SM, right: AppTheme.SPACE_SM, top: 2, bottom: 2 })
+            .backgroundColor(AppTheme.ACCENT_SOFT)
+            .borderRadius(AppTheme.SPACE_SM)
+        }
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.imageUri.length > 0) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.stickerCutout()) {
+            Image(this.imageUri)
+              .width(STICKER_BASE_SIZE * this.imageScale)
+              .height(STICKER_BASE_SIZE * this.imageScale)
+              .objectFit(ImageFit.Contain)
+              .accessibilityText($r('app.string.coffeeLogPhotoSection'))
+          } else {
+            Image(this.imageUri)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .visibility(this.cuttingOut ? Visibility.Hidden : Visibility.Visible)
+              .accessibilityText($r('app.string.coffeeLogPhotoSection'))
+          }
+          if (this.cuttingOut) {
+            Column({ space: AppTheme.SPACE_SM }) {
+              LoadingProgress()
+                .width(AppTheme.ICON_LG)
+                .height(AppTheme.ICON_LG)
+                .color(AppTheme.ACCENT)
+              Text($r('app.string.coffeeLogPhotoCutting'))
+                .fontSize(AppTheme.FONT_CAPTION)
+                .fontColor(AppTheme.TEXT_SECONDARY)
+            }
+            .alignItems(HorizontalAlign.Center)
+          }
+        }
+        .width('100%')
+        .height(STICKER_STAGE_HEIGHT)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+        .borderRadius(AppTheme.ROW_RADIUS)
+        .clip(true)
+
+        Row({ space: AppTheme.SPACE_LG }) {
+          Blank()
+          Text($r('app.string.coffeeLogPhotoChange'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(this.cuttingOut ? AppTheme.TEXT_TERTIARY : AppTheme.ACCENT)
+            .height(AppTheme.MIN_TOUCH)
+            .enabled(!this.cuttingOut)
+            .onClick(() => {
+              this.pickImage();
+            })
+          Text($r('app.string.coffeeLogPhotoRemove'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(this.cuttingOut ? AppTheme.TEXT_TERTIARY : AppTheme.ERROR)
+            .height(AppTheme.MIN_TOUCH)
+            .enabled(!this.cuttingOut)
+            .onClick(() => {
+              this.removeImage();
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+
+        Row({ space: AppTheme.SPACE_SM }) {
+          Text($r('app.string.coffeeLogPhotoScale'))
+            .fontSize(AppTheme.FONT_CAPTION)
+            .fontColor(AppTheme.TEXT_SECONDARY)
+          Slider({
+            value: this.stickerPercent(),
+            min: Math.round(CoffeeLogRules.STICKER_SCALE_MIN * 100),
+            max: Math.round(CoffeeLogRules.STICKER_SCALE_MAX * 100),
+            step: 5,
+            style: SliderStyle.OutSet
+          })
+            .layoutWeight(1)
+            .selectedColor(AppTheme.ACCENT)
+            .trackColor(AppTheme.GAUGE_TRACK)
+            .blockColor(AppTheme.ACCENT)
+            .onChange((value: number) => {
+              this.imageScale = CoffeeLogRules.clampStickerScale(Math.round(value / 5) * 5 / 100);
+            })
+          Text(`${this.stickerPercent()}%`)
+            .fontSize(AppTheme.FONT_CAPTION)
+            .fontColor(AppTheme.TEXT_SECONDARY)
+            .width(44)
+            .textAlign(TextAlign.End)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      } else {
+        Column({ space: AppTheme.SPACE_XS }) {
+          SymbolGlyph($r('sys.symbol.camera'))
+            .fontSize(AppTheme.ICON_LG)
+            .fontColor([AppTheme.ACCENT])
+          Text($r('app.string.coffeeLogPhotoUpload'))
+            .fontSize(AppTheme.FONT_BODY)
+            .fontColor(AppTheme.TEXT_PRIMARY)
+          Text($r('app.string.coffeeLogPhotoHint'))
+            .fontSize(AppTheme.FONT_TINY)
+            .fontColor(AppTheme.TEXT_TERTIARY)
+        }
+        .width('100%')
+        .height(150)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(AppTheme.GAUGE_TRACK)
+        .borderRadius(AppTheme.ROW_RADIUS)
+        .accessibilityText($r('app.string.coffeeLogPhotoUpload'))
+        .onClick(() => {
+          this.pickImage();
+        })
+      }
     }
     .width('100%')
     .padding(AppTheme.CARD_PADDING)
@@ -1216,6 +1423,7 @@ export struct CoffeeLogEditPage {
       Stack({ alignContent: Alignment.Bottom }) {
         Scroll() {
           Column({ space: AppTheme.SPACE_MD }) {
+            this.photoCard()
             this.timeCard()
             this.categoryCard()
             this.intakeCard(INTAKE_CAFFEINE)

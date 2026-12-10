@@ -54,6 +54,10 @@ export class CoffeeLog {
   note: string;
   /** 是否加入快捷模板（当前只持久化，不做模板管理）。 */
   template: boolean;
+  /** 咖啡照片贴纸（应用沙箱透明 PNG；空串表示未添加）。 */
+  imageUri: string;
+  /** 贴纸主体大小倍率（0.6–1.4，1 为默认）。 */
+  imageScale: number;
 
   constructor(
     id: string,
@@ -73,7 +77,9 @@ export class CoffeeLog {
     cost: number,
     rating: number,
     note: string,
-    template: boolean
+    template: boolean,
+    imageUri: string,
+    imageScale: number
   ) {
     this.id = id;
     this.date = date;
@@ -93,6 +99,8 @@ export class CoffeeLog {
     this.rating = rating;
     this.note = note;
     this.template = template;
+    this.imageUri = imageUri;
+    this.imageScale = imageScale;
   }
 }
 
@@ -108,6 +116,18 @@ export class CoffeeLogRules {
   static readonly CAFFEINE_PRESETS: number[] = [40, 63, 75, 95, 120, 150, 200];
   static readonly SUGAR_PRESETS: number[] = [0, 5, 10, 15, 20, 35, 50];
   static readonly CALORIE_PRESETS: number[] = [0, 50, 100, 150, 200, 250, 300];
+  /** 贴纸主体大小倍率范围（编辑页滑杆）。 */
+  static readonly STICKER_SCALE_MIN: number = 0.6;
+  static readonly STICKER_SCALE_MAX: number = 1.4;
+
+  /** 把任意输入夹到贴纸倍率范围内；缺省/非法值按 1 处理。 */
+  static clampStickerScale(value: number): number {
+    if (Number.isNaN(value) || value <= 0) {
+      return 1;
+    }
+    return Math.min(CoffeeLogRules.STICKER_SCALE_MAX,
+      Math.max(CoffeeLogRules.STICKER_SCALE_MIN, value));
+  }
 
   static caffeineReference(category: number): number {
     if (category === CoffeeCategory.AMERICANO) {

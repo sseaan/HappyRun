@@ -3,6 +3,7 @@ import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { BeanRules } from '../domain/bean';
 import { CoffeeCategory, CoffeeLimits, CoffeeLog, CoffeeLogRules, DrinkTemperature, IntakeTotals, VolumeUnit } from '../domain/coffee-log';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
+import { StickerImageService } from '../services/sticker-image';
 import { CapsuleFill, GlassCapsule } from '../components/GlassCapsule';
 
 /** 记录列表作用域胶囊的固定宽度（图标 + 「全月/今天/M月D日」+ 左右内边距）。 */
@@ -51,7 +52,9 @@ export struct StatsPage {
   /** 日志增删后翻转，强制重建页面内容，避免同 key 子树复用旧值。 */
   @State private pageEpoch: boolean = false;
   @State private detailVisible: boolean = false;
-  @State private detailLog: CoffeeLog = new CoffeeLog('', '', '', '', 0, 0, 0, 0, '', '', -1, 0, 0, 0, 0, 0, '', false);
+  @State private detailLog: CoffeeLog = new CoffeeLog('', '', '', '', 0, 0, 0, 0, '', '', -1, 0, 0, 0, 0, 0, '', false, '', 1);
+  /** 每天最新一条带照片贴纸的记录（月历格子叠加用）；随 syncState 重建。 */
+  private dayStickers: Map<string, CoffeeLog> = new Map();
 
   aboutToAppear(): void {
     if (this.selectedDate.length === 0) {
@@ -71,7 +74,40 @@ export struct StatsPage {
     this.records = this.listScope === LIST_SCOPE_DAY
       ? CoffeeLogVM.forDate(this.selectedDate)
       : CoffeeLogVM.between(this.monthRangeStart(), this.monthRangeEnd());
+    this.syncStickers();
     this.syncCupTimes();
+  }
+
+  /** 按日期缓存贴纸（只取当天最晚的一条），避免月历每格重复解码全量记录。 */
+  private syncStickers(): void {
+    const map: Map<string, CoffeeLog> = new Map();
+    const all: CoffeeLog[] = CoffeeLogVM.logs();
+    for (let index = 0; index < all.length; index++) {
+      const log: CoffeeLog = all[index];
+      if (log.imageUri.length === 0) {
+        continue;
+      }
+      const existing: CoffeeLog | undefined = map.get(log.date);
+      if (existing === undefined || log.time > existing.time) {
+        map.set(log.date, log);
+      }
+    }
+    this.dayStickers = map;
+  }
+
+  private daySticker(day: number): CoffeeLog | null {
+    const log: CoffeeLog | undefined = this.dayStickers.get(this.dayKey(day));
+    return log === undefined ? null : log;
+  }
+
+  private dayStickerUri(day: number): string {
+    const log: CoffeeLog | null = this.daySticker(day);
+    return log === null ? '' : log.imageUri;
+  }
+
+  private dayStickerScale(day: number): number {
+    const log: CoffeeLog | null = this.daySticker(day);
+    return log === null ? 1 : log.imageScale;
   }
 
   private monthRangeStart(): string {
@@ -485,6 +521,15 @@ export struct StatsPage {
         }
       }
       .alignItems(HorizontalAlign.Center)
+
+      if (this.dayStickerUri(day).length > 0) {
+        Image(this.dayStickerUri(day))
+          .width(AppTheme.CALENDAR_CELL_HEIGHT * this.dayStickerScale(day))
+          .height(AppTheme.CALENDAR_CELL_HEIGHT * this.dayStickerScale(day))
+          .objectFit(ImageFit.Contain)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityText($r('app.string.coffeeLogPhotoSection'))
+      }
     }
     .width('100%')
     .height(AppTheme.CALENDAR_CELL_HEIGHT)
@@ -763,17 +808,31 @@ export struct StatsPage {
   }
 
   @Builder
-  logRow(log: CoffeeLog) {
-    Row({ space: AppTheme.SPACE_MD }) {
-      Stack() {
+  logThumb(log: CoffeeLog) {
+    Stack({ alignContent: Alignment.Center }) {
+      if (log.imageUri.length > 0) {
+        Image(log.imageUri)
+          .width('100%')
+          .height('100%')
+          .objectFit(StickerImageService.isCutout(log.imageUri) ? ImageFit.Contain : ImageFit.Cover)
+          .accessibilityText($r('app.string.coffeeLogPhotoSection'))
+      } else {
         SymbolGlyph($r('sys.symbol.cup_fill'))
           .fontSize(AppTheme.ICON_MD)
           .fontColor([AppTheme.ACCENT])
       }
-      .width(AppTheme.BEAN_THUMB_SIZE)
-      .height(AppTheme.BEAN_THUMB_SIZE)
-      .borderRadius(AppTheme.ROW_RADIUS)
-      .backgroundColor(AppTheme.ACCENT_SOFT)
+    }
+    .width(AppTheme.BEAN_THUMB_SIZE)
+    .height(AppTheme.BEAN_THUMB_SIZE)
+    .borderRadius(AppTheme.ROW_RADIUS)
+    .backgroundColor(AppTheme.ACCENT_SOFT)
+    .clip(true)
+  }
+
+  @Builder
+  logRow(log: CoffeeLog) {
+    Row({ space: AppTheme.SPACE_MD }) {
+      this.logThumb(log)
 
       Column({ space: 2 }) {
         Row({ space: AppTheme.SPACE_SM }) {
