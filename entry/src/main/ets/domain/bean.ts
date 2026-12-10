@@ -268,25 +268,25 @@ export class BeanRules {
   }
 
 
-  /** 存放状态对熟成速度的影响：冷冻≈暂停(×0.1)，已开封常温×1.5，未开封×1.0。 */
+  /** 存放状态对熟成速度的影响：冷冻≈暂停(×0.1)，已开封常温×1.2，未开封×1.0。 */
   static maturationFactorOf(opened: boolean, refrigerated: boolean): number {
     if (refrigerated) {
       return 0.1;
     }
-    return opened ? 1.5 : 1.0;
+    return opened ? 1.2 : 1.0;
   }
 
   static maturationFactor(bean: Bean): number {
     return BeanRules.maturationFactorOf(bean.storageOpened, bean.storageRefrigerated);
   }
 
-  /** 倍率文案（`0.1` / `1.0` / `1.5`），页面统一用它拼「×0.1」胶囊。 */
+  /** 倍率文案（`0.1` / `1.0` / `1.2`），页面统一用它拼「×0.1」胶囊。 */
   static maturationFactorText(opened: boolean, refrigerated: boolean): string {
     const factor: number = BeanRules.maturationFactorOf(opened, refrigerated);
     if (factor === 0.1) {
       return '0.1';
     }
-    return factor === 1.5 ? '1.5' : '1.0';
+    return factor === 1.2 ? '1.2' : '1.0';
   }
 
   /** 等效熟成天数（烘焙后实际天数 × 存放状态系数）。 */
