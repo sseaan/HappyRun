@@ -1,6 +1,6 @@
 # HappyRun AGENT 执行标准
 
-> 当前版本：**1.0.3**（versionCode `1000030`）
+> 当前版本：**1.0.4**（versionCode `1000040`）
 > 适用：HarmonyOS NEXT / Stage 模型 / ArkTS + ArkUI
 > 本文件是后续 agent 的**计划、决策与执行标准**，不是变更流水账。详细规格见：
 > - `docs/design.md`：视觉令牌、组件、页面结构、动效基线
@@ -352,14 +352,14 @@ entry/src/main/ets/
 
 版本号规则：`versionName = major.minor.patch`；`versionCode = major×1e6 + minor×1e3 + patch×10`。
 
-当前版本：**1.0.3 / 1000030**（`AppScope/app.json5`）。
+当前版本：**1.0.4 / 1000040**（`AppScope/app.json5`）。
 
 发版前：
 
 1. 全量回归 + 真机清单；修复阻断项。
 2. 同步 `AGENT.md`、`design.md`、`prototype.md`、`release.md`。
 3. 本地 `hvigorw ... assembleHap` 与 `assembleApp`；确认签名 HAP/APP。
-4. 提交并推送；打**签名标签** `git tag -s v1.0.3 -m "HappyRun 1.0.3"`。
+4. 提交并推送；打**签名标签** `git tag -s v1.0.4 -m "HappyRun 1.0.4"`。
 5. 触发 release CI；归档产物、校验和与对应 commit。
 6. **执行正式发版前必须先向用户确认**；不得自行打标签/发布 Release。
 
@@ -387,6 +387,7 @@ CI：`protocol-tests`、`beta-build`、`release-build`；CI 不保存签名材�
 - 真机验证：BLE 协议 B 级项（负载字节顺序、XOR 变体）、断连/权限/蓝牙关闭
 - 1.0.2 正式发版（2026-12-07）已推送，产物由 release CI 归档
 - 1.0.3 正式发版（2026-12-09）已推送，产物由 release CI 归档
+- 1.0.4 正式发版（2026-12-10）已推送，产物由 release CI 归档
 
 ---
 
