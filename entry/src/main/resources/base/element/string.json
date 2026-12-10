@@ -1098,7 +1098,7 @@
     },
     {
       "name": "beanRemainShort",
-      "value": "剩余 %d g"
+      "value": "剩余 %s g"
     },
     {
       "name": "statsMonthNumber",
@@ -1590,15 +1590,15 @@
     },
     {
       "name": "beanDeductAfter",
-      "value": "扣减后剩余约 %d g"
+      "value": "扣减后剩余约 %s g"
     },
     {
       "name": "beanDeductInvalid",
-      "value": "请输入 1 到剩余克数之间的数值"
+      "value": "请输入大于 0 且不超过剩余克数的数值"
     },
     {
       "name": "beanDeductDone",
-      "value": "已减少 %d g"
+      "value": "已减少 %s g"
     },
     {
       "name": "beanDeductConfirm",

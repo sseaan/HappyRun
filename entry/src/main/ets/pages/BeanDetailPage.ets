@@ -169,9 +169,9 @@ export struct BeanDetailPage {
   }
 
   private openDeduct(bean: Bean): void {
-    const remain: number = Math.floor(BeanRules.remainOf(bean));
+    const remain: number = BeanRules.remainOf(bean);
     this.deductBeanId = bean.id;
-    this.deductText = remain > 0 ? Math.min(18, remain).toString() : '';
+    this.deductText = remain > 0 ? this.gramsText(Math.min(18, remain)) : '';
     this.deductVisible = true;
   }
 
@@ -180,9 +180,32 @@ export struct BeanDetailPage {
     return Number.isNaN(value) ? 0 : value;
   }
 
+  /** 克数输入：只保留数字与一个小数点，最多 1 位小数。 */
+  private gramsInput(text: string): string {
+    const normalized: string = text.replace(',', '.');
+    let result: string = '';
+    let dotIndex: number = -1;
+    for (let index = 0; index < normalized.length; index++) {
+      const ch: string = normalized.charAt(index);
+      if (ch >= '0' && ch <= '9') {
+        if (dotIndex >= 0 && result.length - dotIndex > 1) {
+          continue;
+        }
+        result += ch;
+      } else if ((ch === '.' || ch === '。') && dotIndex < 0) {
+        dotIndex = result.length;
+        result += '.';
+      }
+    }
+    if (result.startsWith('.')) {
+      result = `0${result}`;
+    }
+    return result;
+  }
+
   private deductRemain(): number {
     const bean: Bean | null = BeanVM.find(this.deductBeanId);
-    return bean === null ? 0 : Math.floor(BeanRules.remainOf(bean));
+    return bean === null ? 0 : Math.round(BeanRules.remainOf(bean) * 10) / 10;
   }
 
   private confirmDeduct(): void {
@@ -192,13 +215,13 @@ export struct BeanDetailPage {
       return;
     }
     const grams: number = this.deductValue();
-    if (grams <= 0 || grams > BeanRules.remainOf(bean)) {
+    if (grams <= 0 || grams > this.deductRemain()) {
       this.toast($r('app.string.beanDeductInvalid'));
       return;
     }
     if (BeanVM.deduct(bean.id, grams)) {
       this.deductVisible = false;
-      this.toast($r('app.string.beanDeductDone', grams));
+      this.toast($r('app.string.beanDeductDone', this.gramsText(grams)));
     }
   }
 
@@ -787,7 +810,7 @@ export struct BeanDetailPage {
           .width('100%')
 
         Row({ space: AppTheme.SPACE_SM }) {
-          Text($r('app.string.beanRemainShort', this.deductRemain()))
+          Text($r('app.string.beanRemainShort', this.gramsText(this.deductRemain())))
             .fontSize(AppTheme.FONT_BODY)
             .fontColor(AppTheme.TEXT_SECONDARY)
             .layoutWeight(1)
@@ -795,7 +818,7 @@ export struct BeanDetailPage {
             .fontSize(AppTheme.FONT_BODY)
             .fontColor(AppTheme.TEXT_PRIMARY)
           TextInput({ text: this.deductText, placeholder: '18' })
-            .type(InputType.Number)
+            .type(InputType.NUMBER_DECIMAL)
             .height(AppTheme.FIELD_HEIGHT)
             .width(96)
             .textAlign(TextAlign.End)
@@ -807,7 +830,7 @@ export struct BeanDetailPage {
             .borderRadius(AppTheme.SPACE_MD)
             .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
             .onChange((text: string) => {
-              this.deductText = text;
+              this.deductText = this.gramsInput(text);
             })
           Text('g')
             .fontSize(AppTheme.FONT_CAPTION)
@@ -816,7 +839,8 @@ export struct BeanDetailPage {
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
-        Text($r('app.string.beanDeductAfter', Math.max(0, this.deductRemain() - this.deductValue())))
+        Text($r('app.string.beanDeductAfter',
+          this.gramsText(Math.max(0, this.deductRemain() - this.deductValue()))))
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.ACCENT)
           .width('100%')

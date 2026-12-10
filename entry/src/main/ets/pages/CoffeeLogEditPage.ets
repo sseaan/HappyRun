@@ -111,6 +111,10 @@ export struct CoffeeLogEditPage {
     return Number.isInteger(value) ? value.toString() : value.toFixed(1);
   }
 
+  private gramsText(value: number): string {
+    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+  }
+
   private loadLog(log: CoffeeLog): void {
     this.date = log.date.length > 0 ? log.date : CoffeeLogVM.today();
     if (log.time.length > 0) {
@@ -490,7 +494,7 @@ export struct CoffeeLogEditPage {
 
   private selectedRemain(): number {
     const bean: Bean | null = this.selectedBean();
-    return bean === null ? 0 : Math.floor(BeanRules.remainOf(bean));
+    return bean === null ? 0 : BeanRules.remainOf(bean);
   }
 
   /** 可用的剩余空间：编辑同一条记录时，原记录占用的豆量会在保存时先退回。 */
@@ -1044,7 +1048,7 @@ export struct CoffeeLogEditPage {
             .fontColor(AppTheme.TEXT_SECONDARY)
             .layoutWeight(1)
           if (this.selectedBean() !== null) {
-            Text($r('app.string.beanRemainShort', this.selectedRemain()))
+            Text($r('app.string.beanRemainShort', this.gramsText(this.selectedRemain())))
               .fontSize(AppTheme.FONT_TINY)
               .fontColor(AppTheme.TEXT_TERTIARY)
           }
