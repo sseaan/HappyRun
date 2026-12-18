@@ -18,12 +18,16 @@ if [ -z "$TSC" ]; then
   elif [ -x "/Applications/DevEco-Studio.app/Contents/plugins/codelinter/node_modules/typescript/bin/tsc" ]; then
     TSC="/Applications/DevEco-Studio.app/Contents/plugins/codelinter/node_modules/typescript/bin/tsc"
   else
-    TSC="npx --yes typescript@5 tsc"
+    TSC="npx"
   fi
 fi
 
 echo "tsc: $TSC"
-$TSC --target es2020 --module commonjs --strict false --skipLibCheck --outDir "$OUT" \
+compiler=("$TSC")
+if [ "$TSC" = npx ]; then
+  compiler+=(--yes --package=typescript@5 tsc)
+fi
+"${compiler[@]}" --target es2020 --module commonjs --strict false --skipLibCheck --outDir "$OUT" \
   "$ROOT/tests/protocol/frame.test.ts" \
   "$ROOT/tests/protocol/link.test.ts" \
   "$ROOT/tests/protocol/adv.test.ts" \
@@ -40,3 +44,8 @@ $TSC --target es2020 --module commonjs --strict false --skipLibCheck --outDir "$
 node "$OUT/tests/protocol/frame.test.js"
 node "$OUT/tests/protocol/link.test.js"
 node "$OUT/tests/protocol/adv.test.js"
+# 控制/设置/预约 VM 用例：真实 VM，仅替换平台与服务边界。
+TSC="$TSC" node "$ROOT/tests/control/run.cjs"
+# 豆仓/记录库用例：真实编解码、VM 与图片草稿，仅替换平台与服务边界。
+TSC="$TSC" node "$ROOT/tests/library/run.cjs"
+TSC="$TSC" node "$ROOT/tests/library/store.cjs"
