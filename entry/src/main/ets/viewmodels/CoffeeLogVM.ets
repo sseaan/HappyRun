@@ -1,8 +1,7 @@
 import { BeanRules } from '../domain/bean';
-import { CoffeeLog, CoffeeLogRules, IntakeTotals } from '../domain/coffee-log';
-import { StickerImageService } from '../services/sticker-image';
-import { StorageService } from '../services/storage';
-import { BeanVM } from './BeanVM';
+import { CoffeeLog, IntakeTotals } from '../domain/coffee-log';
+import { CoffeeLogCodec } from '../domain/library-codec';
+import { LibraryVM } from './LibraryVM';
 
 export class CoffeeLogKeys {
   static readonly DATA: string = 'coffeeLogData';
@@ -13,13 +12,13 @@ export class CoffeeLogKeys {
 /**
  * 咖啡摄入记录 ViewModel。
  *
- * 编码：基础 8 个字段 + 饮品/容量/评分等扩展字段（共 18 个）+ 照片贴纸 2 个字段（共 20 个），
- * 用 `|` 分隔；文本经 encodeURIComponent。旧记录缺少字段时按默认值解码。新增记录关联豆子时按粉量扣减豆仓剩余，删除时退回。
+ * 编解码统一由 domain/library-codec 的 CoffeeLogCodec 提供；记录与豆仓库存
+ * 通过 LibraryVM 串行原子提交，失败不会修改内存或提前清理图片。
+ * 内部汇总复用已校验的只读缓存，所有对外返回的记录与数组均为独立副本。
  */
 export class CoffeeLogVM {
-  private static readonly FIELD_COUNT: number = 8;
-  private static readonly FULL_FIELD_COUNT: number = 18;
-  private static readonly STICKER_FIELD_COUNT: number = 20;
+  private static cachedRaw: string = '';
+  private static cachedLogs: CoffeeLog[] = [];
 
   static init(): void {
     if (AppStorage.get<string>(CoffeeLogKeys.DATA) === undefined) {
@@ -28,17 +27,7 @@ export class CoffeeLogVM {
     if (AppStorage.get<number>(CoffeeLogKeys.REVISION) === undefined) {
       AppStorage.setOrCreate(CoffeeLogKeys.REVISION, 0);
     }
-  }
-
-  static async load(): Promise<void> {
-    const stored: string | null = await StorageService.loadCoffeeLogs();
-    if (stored !== null) {
-      AppStorage.setOrCreate(CoffeeLogKeys.DATA, stored);
-    }
-  }
-
-  static restore(encoded: string): void {
-    AppStorage.setOrCreate(CoffeeLogKeys.DATA, encoded);
+    LibraryVM.init();
   }
 
   private static raw(): string {
@@ -46,114 +35,43 @@ export class CoffeeLogVM {
     return value === undefined ? '' : value;
   }
 
-  private static encodeText(value: string): string {
-    return encodeURIComponent(value);
-  }
-
-  private static decodeText(value: string): string {
-    try {
-      return decodeURIComponent(value);
-    } catch (error) {
-      return value;
-    }
-  }
-
-  private static numberOr(value: string, fallback: number): number {
-    const parsed: number = Number(value);
-    return Number.isNaN(parsed) ? fallback : parsed;
-  }
-
-  private static encodeList(list: CoffeeLog[]): string {
-    const records: string[] = [];
-    for (let index = 0; index < list.length; index++) {
-      const log: CoffeeLog = list[index];
-      const fields: string[] = [
-        CoffeeLogVM.encodeText(log.id),
-        CoffeeLogVM.encodeText(log.date),
-        CoffeeLogVM.encodeText(log.beanId),
-        CoffeeLogVM.encodeText(log.beanName),
-        log.doseGrams.toString(),
-        log.caffeineMg.toString(),
-        log.sugarG.toString(),
-        log.caloriesKcal.toString(),
-        CoffeeLogVM.encodeText(log.time),
-        CoffeeLogVM.encodeText(log.drinkName),
-        log.category.toString(),
-        log.volumeMl.toString(),
-        log.volumeUnit.toString(),
-        log.temperature.toString(),
-        log.cost.toString(),
-        log.rating.toString(),
-        CoffeeLogVM.encodeText(log.note),
-        log.template ? '1' : '0',
-        CoffeeLogVM.encodeText(log.imageUri),
-        log.imageScale.toString()
-      ];
-      records.push(fields.join('|'));
-    }
-    return records.join(';');
-  }
-
-  private static decodeList(encoded: string): CoffeeLog[] {
-    const list: CoffeeLog[] = [];
-    if (encoded.length === 0) {
-      return list;
+  /** 内部只读缓存：调用方只能读取，不得修改对象或其字段，也不得对外返回。 */
+  private static readOnlyLogs(): CoffeeLog[] {
+    const raw: string = CoffeeLogVM.raw();
+    if (CoffeeLogVM.cachedRaw === raw) {
+      return CoffeeLogVM.cachedLogs;
     }
     try {
-      const records: string[] = encoded.split(';');
-      for (let index = 0; index < records.length; index++) {
-        const fields: string[] = records[index].split('|');
-        if (fields.length < CoffeeLogVM.FIELD_COUNT) {
-          continue;
-        }
-        const beanName: string = CoffeeLogVM.decodeText(fields[3]);
-        const full: boolean = fields.length >= CoffeeLogVM.FULL_FIELD_COUNT;
-        const sticker: boolean = fields.length >= CoffeeLogVM.STICKER_FIELD_COUNT;
-        const drinkName: string = full ? CoffeeLogVM.decodeText(fields[9]) : '';
-        const category: number = full ? CoffeeLogVM.numberOr(fields[10], -1) : -1;
-        const volumeMl: number = full ? CoffeeLogVM.numberOr(fields[11], 0) : 0;
-        const volumeUnit: number = full ? CoffeeLogVM.numberOr(fields[12], 0) : 0;
-        const temperature: number = full ? CoffeeLogVM.numberOr(fields[13], 0) : 0;
-        const cost: number = full ? CoffeeLogVM.numberOr(fields[14], 0) : 0;
-        const rating: number = full ? CoffeeLogVM.numberOr(fields[15], 0) : 0;
-        list.push(new CoffeeLog(
-          CoffeeLogVM.decodeText(fields[0]),
-          CoffeeLogVM.decodeText(fields[1]),
-          CoffeeLogVM.decodeText(fields[2]),
-          beanName,
-          Number(fields[4]),
-          Number(fields[5]),
-          Number(fields[6]),
-          Number(fields[7]),
-          full ? CoffeeLogVM.decodeText(fields[8]) : '',
-          drinkName.length > 0 ? drinkName : beanName,
-          category,
-          volumeMl,
-          volumeUnit,
-          temperature,
-          cost,
-          rating,
-          full ? CoffeeLogVM.decodeText(fields[16]) : '',
-          full && fields[17] === '1',
-          sticker ? CoffeeLogVM.decodeText(fields[18]) : '',
-          sticker ? CoffeeLogRules.clampStickerScale(CoffeeLogVM.numberOr(fields[19], 1)) : 1
-        ));
-      }
+      const decoded: CoffeeLog[] = CoffeeLogCodec.decodeList(raw);
+      CoffeeLogVM.cachedRaw = raw;
+      CoffeeLogVM.cachedLogs = decoded;
+      return decoded;
     } catch (error) {
       return [];
     }
-    return list;
+  }
+
+  private static cloneLog(log: CoffeeLog): CoffeeLog {
+    return new CoffeeLog(log.id, log.date, log.beanId, log.beanName, log.doseGrams,
+      log.caffeineMg, log.sugarG, log.caloriesKcal, log.time, log.drinkName, log.category,
+      log.volumeMl, log.volumeUnit, log.temperature, log.cost, log.rating, log.note,
+      log.template, log.imageUri, log.imageScale);
   }
 
   static logs(): CoffeeLog[] {
-    return CoffeeLogVM.decodeList(CoffeeLogVM.raw());
+    const source: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
+    const result: CoffeeLog[] = [];
+    for (let index = 0; index < source.length; index++) {
+      result.push(CoffeeLogVM.cloneLog(source[index]));
+    }
+    return result;
   }
 
   static find(logId: string): CoffeeLog | null {
-    const list: CoffeeLog[] = CoffeeLogVM.logs();
+    const list: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
     for (let index = 0; index < list.length; index++) {
       if (list[index].id === logId) {
-        return list[index];
+        return CoffeeLogVM.cloneLog(list[index]);
       }
     }
     return null;
@@ -164,97 +82,22 @@ export class CoffeeLogVM {
     return `${Date.now()}`;
   }
 
-  private static persist(list: CoffeeLog[]): void {
-    const encoded: string = CoffeeLogVM.encodeList(list);
-    AppStorage.setOrCreate(CoffeeLogKeys.DATA, encoded);
-    const revision: number | undefined = AppStorage.get<number>(CoffeeLogKeys.REVISION);
-    AppStorage.setOrCreate(CoffeeLogKeys.REVISION, (revision === undefined ? 0 : revision) + 1);
-    StorageService.saveCoffeeLogs(encoded).catch(() => {
-    });
-  }
-
-  /** 新增记录；关联豆子时按粉量扣减剩余。 */
-  static add(log: CoffeeLog): void {
-    const list: CoffeeLog[] = CoffeeLogVM.logs();
-    list.push(log);
-    CoffeeLogVM.persist(list);
-    if (log.beanId.length > 0 && log.doseGrams > 0) {
-      BeanVM.deduct(log.beanId, log.doseGrams);
-    }
+  /** 新增记录；关联豆子必须存在且使用豆量有效，并扣减剩余；未关联不调库存。 */
+  static add(log: CoffeeLog): Promise<boolean> {
+    return LibraryVM.addLog(log);
   }
 
   /**
-   * 更新记录；按新旧记录的豆子与豆量差异调整库存。
-   *
-   * 同豆：只补扣/退回差值；换豆：退回旧豆、扣减新豆。
-   * 这样编辑记录不会重复扣减，也不会漏退。
+   * 更新记录；同豆按新旧豆量差额调整，换豆先退旧豆再扣新豆。
+   * 已被删除的豆子保留历史 id / 名称 / 用量，不触发库存扣退。
    */
-  static update(log: CoffeeLog): boolean {
-    const list: CoffeeLog[] = CoffeeLogVM.logs();
-    let previous: CoffeeLog | null = null;
-    let found: boolean = false;
-    for (let index = 0; index < list.length; index++) {
-      if (list[index].id === log.id) {
-        previous = list[index];
-        list[index] = log;
-        found = true;
-        break;
-      }
-    }
-    if (!found || previous === null) {
-      return false;
-    }
-    CoffeeLogVM.persist(list);
-    CoffeeLogVM.adjustStock(previous, log);
-    return true;
+  static update(log: CoffeeLog): Promise<boolean> {
+    return LibraryVM.updateLog(log);
   }
 
-  private static adjustStock(previous: CoffeeLog, next: CoffeeLog): void {
-    const oldDose: number = previous.doseGrams > 0 ? previous.doseGrams : 0;
-    const newDose: number = next.doseGrams > 0 ? next.doseGrams : 0;
-    if (previous.beanId === next.beanId) {
-      if (previous.beanId.length === 0) {
-        return;
-      }
-      const delta: number = newDose - oldDose;
-      if (delta > 0) {
-        BeanVM.deduct(previous.beanId, delta);
-      } else if (delta < 0) {
-        BeanVM.restoreRemain(previous.beanId, -delta);
-      }
-      return;
-    }
-    if (previous.beanId.length > 0 && oldDose > 0) {
-      BeanVM.restoreRemain(previous.beanId, oldDose);
-    }
-    if (next.beanId.length > 0 && newDose > 0) {
-      BeanVM.deduct(next.beanId, newDose);
-    }
-  }
-
-  /** 删除记录；退还关联豆子的粉量。 */
-  static remove(logId: string): boolean {
-    const list: CoffeeLog[] = CoffeeLogVM.logs();
-    const next: CoffeeLog[] = [];
-    let removed: CoffeeLog | null = null;
-    for (let index = 0; index < list.length; index++) {
-      if (list[index].id === logId) {
-        removed = list[index];
-      } else {
-        next.push(list[index]);
-      }
-    }
-    if (removed === null) {
-      return false;
-    }
-    CoffeeLogVM.persist(next);
-    if (removed.beanId.length > 0 && removed.doseGrams > 0) {
-      BeanVM.restoreRemain(removed.beanId, removed.doseGrams);
-    }
-    if (removed.imageUri.length > 0) {
-      StickerImageService.remove(removed.imageUri);
-    }
-    return true;
+  /** 删除记录；关联豆子存在时退还粉量，成功后由 LibraryVM 清理无引用旧图。 */
+  static remove(logId: string): Promise<boolean> {
+    return LibraryVM.removeLog(logId);
   }
 
   /** 新记录在前（日期 + 时间倒序）。 */
@@ -267,8 +110,8 @@ export class CoffeeLogVM {
     return list;
   }
 
-  static forDate(date: string): CoffeeLog[] {
-    const all: CoffeeLog[] = CoffeeLogVM.logs();
+  private static dateLogs(date: string): CoffeeLog[] {
+    const all: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
     const result: CoffeeLog[] = [];
     for (let index = 0; index < all.length; index++) {
       if (all[index].date === date) {
@@ -278,14 +121,23 @@ export class CoffeeLogVM {
     return CoffeeLogVM.sortDesc(result);
   }
 
+  static forDate(date: string): CoffeeLog[] {
+    const source: CoffeeLog[] = CoffeeLogVM.dateLogs(date);
+    const result: CoffeeLog[] = [];
+    for (let index = 0; index < source.length; index++) {
+      result.push(CoffeeLogVM.cloneLog(source[index]));
+    }
+    return result;
+  }
+
   /** 闭区间日期（`YYYY-MM-DD` 可直接按字符串比较）。 */
   static between(start: string, end: string): CoffeeLog[] {
-    const all: CoffeeLog[] = CoffeeLogVM.logs();
+    const all: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
     const result: CoffeeLog[] = [];
     for (let index = 0; index < all.length; index++) {
       const date: string = all[index].date;
       if (date >= start && date <= end) {
-        result.push(all[index]);
+        result.push(CoffeeLogVM.cloneLog(all[index]));
       }
     }
     return CoffeeLogVM.sortDesc(result);
@@ -304,11 +156,12 @@ export class CoffeeLogVM {
   }
 
   static totalForDate(date: string): IntakeTotals {
-    return CoffeeLogVM.totalOf(CoffeeLogVM.forDate(date));
+    const logs: CoffeeLog[] = CoffeeLogVM.dateLogs(date);
+    return CoffeeLogVM.totalOf(logs);
   }
 
   static hasLog(date: string): boolean {
-    const all: CoffeeLog[] = CoffeeLogVM.logs();
+    const all: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
     for (let index = 0; index < all.length; index++) {
       if (all[index].date === date) {
         return true;

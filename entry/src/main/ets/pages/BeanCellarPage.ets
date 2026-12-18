@@ -72,9 +72,16 @@ export struct BeanCellarPage {
   private stackSnapping: boolean = false;
   private lastStackOffset: number = -1;
   private pageScroller: Scroller = new Scroller();
+  private deleting: boolean = false;
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
+    this.disposed = false;
     this.syncBeans();
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true;
   }
 
   onBeanRevision(): void {
@@ -399,7 +406,35 @@ export struct BeanCellarPage {
     AppNav.push(AppRoutes.BEAN_DETAIL, bean.id);
   }
 
+  private async removeBean(bean: Bean): Promise<void> {
+    if (this.deleting || this.disposed) {
+      return;
+    }
+    this.deleting = true;
+    let ok: boolean = false;
+    try {
+      ok = await BeanVM.remove(bean.id);
+    } catch (error) {
+      ok = false;
+    }
+    this.deleting = false;
+    if (!ok) {
+      if (!this.disposed) {
+        this.toast($r('app.string.globalErrorMessage'));
+      }
+      return;
+    }
+    if (this.disposed) {
+      return;
+    }
+    this.toast($r('app.string.beanDeleted'));
+    this.syncBeans();
+  }
+
   private confirmDelete(bean: Bean): void {
+    if (this.deleting || this.disposed) {
+      return;
+    }
     this.getUIContext().showAlertDialog({
       title: $r('app.string.beanDeleteTip'),
       message: bean.name,
@@ -413,9 +448,7 @@ export struct BeanCellarPage {
         value: $r('app.string.deleteTitle'),
         fontColor: AppTheme.ERROR,
         action: () => {
-          if (BeanVM.remove(bean.id)) {
-            this.toast($r('app.string.beanDeleted'));
-          }
+          this.removeBean(bean);
         }
       }
     });
@@ -500,8 +533,15 @@ export struct BeanCellarPage {
     return Number.isInteger(days) ? days.toString() : days.toFixed(1);
   }
 
+  private normalizeNumber(value: number): number {
+    if (!Number.isFinite(value)) {
+      return 0;
+    }
+    return Number(value.toPrecision(12));
+  }
+
   private gramsText(value: number): string {
-    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+    return `${this.normalizeNumber(value)}`;
   }
 
   @Builder

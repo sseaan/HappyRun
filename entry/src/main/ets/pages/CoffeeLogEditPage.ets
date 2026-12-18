@@ -14,6 +14,7 @@ import {
 import { BeanVM } from '../viewmodels/BeanVM';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
 import { STICKER_PREFIX_COFFEE, StickerImageService } from '../services/sticker-image';
+import { ImageDraft } from '../services/image-draft';
 
 const PRESET_CAFFEINE: number = 0;
 const PRESET_SUGAR: number = 1;
@@ -71,15 +72,23 @@ export struct CoffeeLogEditPage {
   @State private cuttingOut: boolean = false;
   /** 新建记录的 id 在选图前就确定，图片文件名复用同一个 id。 */
   private draftId: string = CoffeeLogVM.newId();
-  private originalImageUri: string = '';
-  /** 保存成功后置位，避免退出页面时把已入库的贴纸删掉。 */
-  private saved: boolean = false;
+  /** 本次新选/新抠的草稿图由它统一持有；已保存旧图由 VM 统一删除。 */
+  private imageDraft: ImageDraft = new ImageDraft();
+  private picking: boolean = false;
+  private saving: boolean = false;
+  private left: boolean = false;
+  /** 页面内的图片操作代次：移除、重选、离页后让迟到的异步结果失效。 */
+  private opSeq: number = 0;
   @State private beans: Bean[] = [];
   @State private selectedBeanId: string = '';
   @State private doseText: string = CoffeeLogRules.DEFAULT_DOSE_GRAMS.toString();
-  /** 编辑模式下的原始关联豆与豆量，用于计算可编辑的剩余空间。 */
+  /** 编辑模式下的原始关联豆、名称快照与豆量，用于保留已删除豆子的历史信息与可用余量。 */
   private originalBeanId: string = '';
+  private originalBeanName: string = '';
   private originalDoseGrams: number = 0;
+  /** 容量以原始 ml 为唯一值；切换单位只改展示，用户手改数字后才重新换算。 */
+  private volumeMl: number = 300;
+  private volumeDirty: boolean = false;
 
   private categories: number[] = [
     CoffeeCategory.AMERICANO,
@@ -92,6 +101,7 @@ export struct CoffeeLogEditPage {
   ];
 
   aboutToAppear(): void {
+    this.left = false;
     this.date = CoffeeLogVM.today();
     const now: Date = new Date();
     this.timeText = `${this.pad(now.getHours())}:${this.pad(now.getMinutes())}`;
@@ -114,10 +124,12 @@ export struct CoffeeLogEditPage {
   }
 
   aboutToDisappear(): void {
-    // 取消编辑时清掉本次新选/新抠的图片，不碰已入库的旧图。
-    if (!this.saved && this.imageUri.length > 0 && this.imageUri !== this.originalImageUri) {
-      StickerImageService.remove(this.imageUri);
-    }
+    this.left = true;
+    this.opSeq++;
+    this.cuttingOut = false;
+    // 取消编辑时只清理本次草稿，不碰已入库的旧图；提交中由 saving() 锁住，
+    // 等 settle() 决定释放所有权还是清理。
+    this.imageDraft.dispose();
   }
 
   private isEditing(): boolean {
@@ -125,14 +137,18 @@ export struct CoffeeLogEditPage {
   }
 
   private plainNumber(value: number): string {
-    if (value <= 0) {
+    if (!Number.isFinite(value) || value <= 0) {
       return '';
     }
-    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+    return `${value}`;
   }
 
   private gramsText(value: number): string {
-    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+    if (!Number.isFinite(value)) {
+      return '0';
+    }
+    const rounded: number = Math.round(value * 1000000) / 1000000;
+    return `${rounded}`;
   }
 
   private loadLog(log: CoffeeLog): void {
@@ -145,8 +161,10 @@ export struct CoffeeLogEditPage {
       this.category = log.category;
     }
     const displayVolume: number = CoffeeLogRules.toDisplayVolume(log.volumeMl, log.volumeUnit);
-    this.volumeText = displayVolume > 0 ? `${displayVolume}` : '';
+    this.volumeMl = Math.max(0, log.volumeMl);
+    this.volumeDirty = false;
     this.volumeUnit = log.volumeUnit;
+    this.volumeText = displayVolume > 0 ? `${displayVolume}` : '';
     this.temperature = log.temperature;
     this.caffeineMg = log.caffeineMg;
     this.sugarG = log.sugarG;
@@ -156,32 +174,22 @@ export struct CoffeeLogEditPage {
     this.note = log.note;
     this.template = log.template;
     this.imageUri = log.imageUri;
-    this.originalImageUri = log.imageUri;
     this.imageScale = CoffeeLogRules.clampStickerScale(log.imageScale);
     this.selectedBeanId = log.beanId;
     this.originalBeanId = log.beanId;
+    this.originalBeanName = log.beanName;
     this.originalDoseGrams = log.doseGrams;
     this.refreshBeans();
     if (log.doseGrams > 0) {
-      this.doseText = Math.round(log.doseGrams).toString();
+      this.doseText = `${log.doseGrams}`;
     } else {
       this.syncDose();
     }
   }
 
   private refreshBeans(): void {
+    // 不清空 selectedBeanId：已删除豆子的原关联、名称与豆量要保留，只有用户主动选择才解除/换豆。
     this.beans = BeanVM.beans();
-    if (this.selectedBeanId.length > 0) {
-      let exists: boolean = false;
-      for (let index = 0; index < this.beans.length; index++) {
-        if (this.beans[index].id === this.selectedBeanId) {
-          exists = true;
-        }
-      }
-      if (!exists) {
-        this.selectedBeanId = '';
-      }
-    }
   }
 
   private pad(value: number): string {
@@ -201,28 +209,64 @@ export struct CoffeeLogEditPage {
   }
 
   private async pickImage(): Promise<void> {
-    if (this.cuttingOut) {
+    if (this.cuttingOut || this.picking || this.saving || this.left) {
       return;
     }
-    const original: string | null = await StickerImageService.pick(STICKER_PREFIX_COFFEE, this.ownerId());
+    this.picking = true;
+    const seq: number = ++this.opSeq;
+    const pickToken: number = this.imageDraft.begin();
+    let original: string | null = null;
+    try {
+      original = await StickerImageService.pick(STICKER_PREFIX_COFFEE, this.ownerId());
+    } catch (error) {
+      original = null;
+    }
+    this.picking = false;
     if (original === null) {
-      this.toast($r('app.string.coffeeLogPhotoNotSelected'));
+      if (seq === this.opSeq && !this.left) {
+        this.toast($r('app.string.coffeeLogPhotoNotSelected'));
+      }
       return;
     }
-    this.imageUri = original;
+    // 只有本次 begin() 对应且未过期的新文件才会被接管；过期文件由 ImageDraft 自动清掉。
+    const accepted: boolean = this.imageDraft.accept(pickToken, original);
+    if (!accepted || seq !== this.opSeq || this.left) {
+      return;
+    }
     this.cuttingOut = true;
-    const cutout: string | null = await StickerImageService.cutout(original, STICKER_PREFIX_COFFEE,
-      this.ownerId());
+    this.imageUri = original;
+    const cutToken: number = this.imageDraft.begin();
+    let cutout: string | null = null;
+    try {
+      cutout = await StickerImageService.cutout(original, STICKER_PREFIX_COFFEE, this.ownerId());
+    } catch (error) {
+      cutout = null;
+    }
+    if (cutout === null) {
+      if (seq === this.opSeq && !this.left) {
+        this.cuttingOut = false;
+        this.toast($r('app.string.coffeeLogPhotoCutoutFailed'));
+      }
+      return;
+    }
+    // 无论是否迟到都交给 accept：过期令牌会被 ImageDraft 清掉输出文件。
+    const cutAccepted: boolean = this.imageDraft.accept(cutToken, cutout);
+    if (seq !== this.opSeq || this.left) {
+      return;
+    }
     this.cuttingOut = false;
-    if (cutout !== null) {
+    if (cutAccepted) {
       this.imageUri = cutout;
-      StickerImageService.remove(original);
-    } else {
-      this.toast($r('app.string.coffeeLogPhotoCutoutFailed'));
     }
   }
 
   private removeImage(): void {
+    if (this.saving || this.left) {
+      return;
+    }
+    this.opSeq++;
+    this.imageDraft.clear();
+    this.cuttingOut = false;
     this.imageUri = '';
     this.imageScale = 1;
   }
@@ -393,11 +437,32 @@ export struct CoffeeLogEditPage {
     });
   }
 
+  private effectiveVolumeMl(): number {
+    if (this.volumeDirty) {
+      return CoffeeLogRules.toMl(this.volumeValue(), this.volumeUnit);
+    }
+    return Math.max(0, this.volumeMl);
+  }
+
+  private onVolumeTextChanged(text: string): void {
+    this.volumeText = text;
+    const display: number = CoffeeLogRules.toDisplayVolume(this.volumeMl, this.volumeUnit);
+    const typed: number = Number(text);
+    if (text.length > 0 && !Number.isNaN(typed) && typed === display) {
+      this.volumeDirty = false;
+    } else {
+      this.volumeDirty = true;
+    }
+  }
+
   private switchVolumeUnit(unit: number): void {
-    if (unit === this.volumeUnit) {
+    if (unit === this.volumeUnit || this.saving || this.left) {
       return;
     }
-    const ml: number = CoffeeLogRules.toMl(this.volumeValue(), this.volumeUnit);
+    // 先保留当前原始 ml，再只改展示；来回切换不会经历 300 → 10.1oz → 299 的舍入损失。
+    const ml: number = this.effectiveVolumeMl();
+    this.volumeMl = ml;
+    this.volumeDirty = false;
     // 选中滑块滑动 + 数值换算一起补间。
     this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
       this.volumeUnit = unit;
@@ -569,7 +634,7 @@ export struct CoffeeLogEditPage {
     if (this.isEditing() && bean.id === this.originalBeanId && this.originalDoseGrams > 0) {
       remain = Math.min(bean.grams, remain + this.originalDoseGrams);
     }
-    return Math.floor(remain);
+    return Math.max(0, remain);
   }
 
   private doseValue(): number {
@@ -591,9 +656,10 @@ export struct CoffeeLogEditPage {
     const sameAsOriginal: boolean = this.isEditing() && bean.id === this.originalBeanId &&
       this.originalDoseGrams > 0;
     const suggested: number = sameAsOriginal
-      ? Math.round(this.originalDoseGrams)
-      : (bean.doseGrams > 0 ? Math.round(bean.doseGrams) : CoffeeLogRules.DEFAULT_DOSE_GRAMS);
-    this.doseText = Math.min(suggested, this.availableRemain()).toString();
+      ? this.originalDoseGrams
+      : (bean.doseGrams > 0 ? bean.doseGrams : CoffeeLogRules.DEFAULT_DOSE_GRAMS);
+    const next: number = Math.min(suggested, this.availableRemain());
+    this.doseText = this.gramsText(Math.max(0, next));
   }
 
   private beanOptions(): SelectOption[] {
@@ -626,35 +692,50 @@ export struct CoffeeLogEditPage {
     }
   }
 
-  private saveLog(): void {
-    if (this.cuttingOut) {
+  private async saveLog(): Promise<void> {
+    if (this.saving || this.left) {
+      return;
+    }
+    if (this.cuttingOut || this.picking) {
       this.toast($r('app.string.coffeeLogPhotoCuttingWait'));
       return;
     }
-    const volume: number = this.volumeValue();
-    if (volume <= 0) {
+    const volumeMl: number = this.effectiveVolumeMl();
+    if (volumeMl <= 0) {
       this.toast($r('app.string.coffeeLogVolumeRequired'));
       return;
     }
     const bean: Bean | null = this.selectedBean();
-    const dose: number = bean === null ? 0 : this.doseValue();
+    const keepHistoricalBean: boolean = bean === null && this.isEditing() &&
+      this.selectedBeanId.length > 0 && this.selectedBeanId === this.originalBeanId;
+    let beanId: string = '';
+    let beanName: string = '';
+    let dose: number = 0;
     if (bean !== null) {
+      beanId = bean.id;
+      beanName = bean.name;
+      dose = this.doseValue();
       if (dose <= 0) {
         this.toast($r('app.string.coffeeLogDoseRequired'));
         return;
       }
-      if (dose > this.availableRemain()) {
+      if (dose > this.availableRemain() + 1e-6) {
         this.toast($r('app.string.coffeeLogDoseExceeds'));
         return;
       }
+    } else if (keepHistoricalBean) {
+      // 豆子已删除且用户没有主动解除/换豆：保留原关联 id、名称快照与豆量。
+      beanId = this.originalBeanId;
+      beanName = this.originalBeanName;
+      dose = this.originalDoseGrams;
     }
     const drinkName: string = this.drinkName.trim();
-    const fallbackName: string = bean === null ? '' : bean.name;
+    const fallbackName: string = beanName;
     const log: CoffeeLog = new CoffeeLog(
       this.isEditing() ? this.initialLogId : this.draftId,
       this.date,
-      bean === null ? '' : bean.id,
-      fallbackName,
+      beanId,
+      beanName,
       dose,
       Math.max(0, this.caffeineMg),
       Math.max(0, this.sugarG),
@@ -662,7 +743,7 @@ export struct CoffeeLogEditPage {
       this.timeText,
       drinkName.length > 0 ? drinkName : fallbackName,
       this.category,
-      CoffeeLogRules.toMl(volume, this.volumeUnit),
+      volumeMl,
       this.volumeUnit,
       this.temperature,
       this.costValue(),
@@ -672,21 +753,36 @@ export struct CoffeeLogEditPage {
       this.imageUri,
       CoffeeLogRules.clampStickerScale(this.imageScale)
     );
-    if (this.isEditing()) {
-      if (!CoffeeLogVM.update(log)) {
-        this.toast($r('app.string.coffeeLogMissing'));
+    this.saving = true;
+    this.imageDraft.saving();
+    let ok: boolean = false;
+    try {
+      if (this.isEditing()) {
+        ok = await CoffeeLogVM.update(log);
+      } else {
+        ok = await CoffeeLogVM.add(log);
+      }
+    } catch (error) {
+      ok = false;
+    }
+    if (ok) {
+      // 持久化成功：草稿所有权交给已保存记录，旧图由 VM 统一清理。
+      this.imageDraft.settle(true);
+      this.saving = false;
+      if (this.left) {
         return;
       }
-      this.toast($r('app.string.coffeeLogUpdated'));
-    } else {
-      CoffeeLogVM.add(log);
-      this.toast($r('app.string.coffeeLogSaved'));
+      this.toast(this.isEditing() ? $r('app.string.coffeeLogUpdated') : $r('app.string.coffeeLogSaved'));
+      AppNav.back();
+      return;
     }
-    if (this.originalImageUri.length > 0 && this.originalImageUri !== this.imageUri) {
-      StickerImageService.remove(this.originalImageUri);
+    // 失败：保留草稿与原图可重试；若此时已离页，settle(false) 交给 ImageDraft 清理。
+    this.imageDraft.settle(false);
+    this.saving = false;
+    if (this.left) {
+      return;
     }
-    this.saved = true;
-    AppNav.back();
+    this.toast($r('app.string.globalErrorMessage'));
   }
 
   private costValue(): number {
@@ -1098,7 +1194,7 @@ export struct CoffeeLogEditPage {
           .borderRadius(AppTheme.SPACE_MD)
           .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
           .onChange((text: string) => {
-            this.volumeText = text;
+            this.onVolumeTextChanged(text);
           })
         GlassCapsule({
           fixedWidth: UNIT_SEGMENT_WIDTH,
@@ -1278,9 +1374,9 @@ export struct CoffeeLogEditPage {
             this.onBeanSelected(index);
           })
 
-        if (this.isEditing() && this.selectedBeanId === this.originalBeanId &&
-          this.originalDoseGrams > 0) {
-          Text($r('app.string.coffeeLogEditRefundHint', Math.round(this.originalDoseGrams)))
+        if (this.selectedBean() !== null && this.isEditing() &&
+          this.selectedBeanId === this.originalBeanId && this.originalDoseGrams > 0) {
+          Text($r('app.string.coffeeLogEditRefundHint', this.gramsText(this.originalDoseGrams)))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.ACCENT)
             .width('100%')
@@ -1293,7 +1389,7 @@ export struct CoffeeLogEditPage {
               .fontColor(AppTheme.TEXT_PRIMARY)
               .layoutWeight(1)
             TextInput({ text: this.doseText, placeholder: '18' })
-              .type(InputType.Number)
+              .type(InputType.NUMBER_DECIMAL)
               .height(AppTheme.FIELD_HEIGHT)
               .width(96)
               .textAlign(TextAlign.End)
@@ -1314,11 +1410,11 @@ export struct CoffeeLogEditPage {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          Text($r('app.string.coffeeLogBeanDeduct', this.doseValue()))
+          Text($r('app.string.coffeeLogBeanDeduct', this.gramsText(this.doseValue())))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.TEXT_TERTIARY)
             .width('100%')
-          Text($r('app.string.coffeeLogDoseRemain', this.doseRemain()))
+          Text($r('app.string.coffeeLogDoseRemain', this.gramsText(this.doseRemain())))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.TEXT_TERTIARY)
             .width('100%')

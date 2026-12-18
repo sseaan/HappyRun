@@ -113,6 +113,26 @@
       "value": "重试"
     },
     {
+      "name": "libraryDataTitle",
+      "value": "本地数据"
+    },
+    {
+      "name": "libraryLoadingTitle",
+      "value": "正在读取本地数据"
+    },
+    {
+      "name": "libraryLoadingHint",
+      "value": "正在读取豆仓与记录，请稍候…"
+    },
+    {
+      "name": "libraryLoadFailedTitle",
+      "value": "读取本地数据失败"
+    },
+    {
+      "name": "libraryLoadFailedHint",
+      "value": "无法读取本机豆仓与记录。为避免覆盖已有数据，请重试后再使用。"
+    },
+    {
       "name": "backToDeviceList",
       "value": "返回设备列表"
     },
@@ -1198,7 +1218,7 @@
     },
     {
       "name": "beanDetailRemain",
-      "value": "剩余 %d g"
+      "value": "剩余 %s g"
     },
     {
       "name": "beanDetailTotal",
@@ -1234,7 +1254,7 @@
     },
     {
       "name": "coffeeLogEditRefundHint",
-      "value": "编辑保存时先退回本记录的 %d g，再按新豆量扣减"
+      "value": "编辑保存时先退回本记录的 %s g，再按新豆量扣减"
     },
     {
       "name": "coffeeLogMissing",
@@ -1434,11 +1454,11 @@
     },
     {
       "name": "coffeeLogBeanDeduct",
-      "value": "保存后扣减 %d g"
+      "value": "保存后扣减 %s g"
     },
     {
       "name": "coffeeLogDoseRemain",
-      "value": "扣减后剩余约 %d g"
+      "value": "扣减后剩余约 %s g"
     },
     {
       "name": "coffeeLogDoseExceeds",

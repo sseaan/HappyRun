@@ -25,12 +25,23 @@ export struct BeanDetailPage {
   @State private deductVisible: boolean = false;
   @State private deductBeanId: string = '';
   @State private deductText: string = '18';
+  private deducting: boolean = false;
+  private deleting: boolean = false;
+  private disposed: boolean = false;
 
   aboutToAppear(): void {
+    this.disposed = false;
     this.refresh();
   }
 
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
+
   refresh(): void {
+    if (this.disposed) {
+      return;
+    }
     this.bean = BeanVM.find(this.beanId);
     this.pageEpoch = !this.pageEpoch;
   }
@@ -96,8 +107,19 @@ export struct BeanDetailPage {
     return $r('app.string.processOther');
   }
 
+  private normalizeNumber(value: number): number {
+    if (!Number.isFinite(value)) {
+      return 0;
+    }
+    return Number(value.toPrecision(12));
+  }
+
+  private numberText(value: number): string {
+    return `${this.normalizeNumber(value)}`;
+  }
+
   private gramsText(value: number): string {
-    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+    return this.numberText(value);
   }
 
   private altitudeText(value: string): string {
@@ -120,8 +142,7 @@ export struct BeanDetailPage {
     if (value <= 0) {
       return '—';
     }
-    const rounded: number = Math.round(value * 10) / 10;
-    return Number.isInteger(rounded) ? rounded.toString() : rounded.toFixed(1);
+    return this.numberText(value);
   }
 
   private perGram(): string {
@@ -169,6 +190,9 @@ export struct BeanDetailPage {
   }
 
   private openDeduct(bean: Bean): void {
+    if (this.deducting || this.deleting || this.disposed) {
+      return;
+    }
     const remain: number = BeanRules.remainOf(bean);
     this.deductBeanId = bean.id;
     this.deductText = remain > 0 ? this.gramsText(Math.min(18, remain)) : '';
@@ -180,20 +204,17 @@ export struct BeanDetailPage {
     return Number.isNaN(value) ? 0 : value;
   }
 
-  /** 克数输入：只保留数字与一个小数点，最多 1 位小数。 */
+  /** 克数输入：只保留数字与一个小数点，支持小数库存。 */
   private gramsInput(text: string): string {
     const normalized: string = text.replace(',', '.');
     let result: string = '';
-    let dotIndex: number = -1;
+    let hasDot: boolean = false;
     for (let index = 0; index < normalized.length; index++) {
       const ch: string = normalized.charAt(index);
       if (ch >= '0' && ch <= '9') {
-        if (dotIndex >= 0 && result.length - dotIndex > 1) {
-          continue;
-        }
         result += ch;
-      } else if ((ch === '.' || ch === '。') && dotIndex < 0) {
-        dotIndex = result.length;
+      } else if ((ch === '.' || ch === '。') && !hasDot) {
+        hasDot = true;
         result += '.';
       }
     }
@@ -205,10 +226,13 @@ export struct BeanDetailPage {
 
   private deductRemain(): number {
     const bean: Bean | null = BeanVM.find(this.deductBeanId);
-    return bean === null ? 0 : Math.round(BeanRules.remainOf(bean) * 10) / 10;
+    return bean === null ? 0 : this.normalizeNumber(BeanRules.remainOf(bean));
   }
 
-  private confirmDeduct(): void {
+  private async confirmDeduct(): Promise<void> {
+    if (this.deducting || this.deleting || this.disposed) {
+      return;
+    }
     const bean: Bean | null = BeanVM.find(this.deductBeanId);
     if (bean === null) {
       this.deductVisible = false;
@@ -219,13 +243,57 @@ export struct BeanDetailPage {
       this.toast($r('app.string.beanDeductInvalid'));
       return;
     }
-    if (BeanVM.deduct(bean.id, grams)) {
-      this.deductVisible = false;
-      this.toast($r('app.string.beanDeductDone', this.gramsText(grams)));
+    this.deducting = true;
+    let ok: boolean = false;
+    try {
+      ok = await BeanVM.deduct(bean.id, grams);
+    } catch (error) {
+      ok = false;
     }
+    this.deducting = false;
+    if (!ok) {
+      if (!this.disposed) {
+        this.toast($r('app.string.globalErrorMessage'));
+      }
+      return;
+    }
+    if (this.disposed) {
+      return;
+    }
+    this.deductVisible = false;
+    this.toast($r('app.string.beanDeductDone', this.gramsText(grams)));
+    this.refresh();
+  }
+
+  private async removeBean(bean: Bean): Promise<void> {
+    if (this.deleting || this.disposed) {
+      return;
+    }
+    this.deleting = true;
+    let ok: boolean = false;
+    try {
+      ok = await BeanVM.remove(bean.id);
+    } catch (error) {
+      ok = false;
+    }
+    this.deleting = false;
+    if (!ok) {
+      if (!this.disposed) {
+        this.toast($r('app.string.globalErrorMessage'));
+      }
+      return;
+    }
+    if (this.disposed) {
+      return;
+    }
+    this.toast($r('app.string.beanDeleted'));
+    AppNav.back();
   }
 
   private confirmDelete(bean: Bean): void {
+    if (this.deleting || this.disposed) {
+      return;
+    }
     this.getUIContext().showAlertDialog({
       title: $r('app.string.beanDeleteTip'),
       message: bean.name,
@@ -239,14 +307,7 @@ export struct BeanDetailPage {
         value: $r('app.string.deleteTitle'),
         fontColor: AppTheme.ERROR,
         action: () => {
-          if (BeanVM.remove(bean.id)) {
-            // 豆子删除成功后同步清理沙箱内的图片，避免遗留孤儿文件。
-            if (bean.imageUri.length > 0) {
-              BeanImageService.remove(bean.imageUri);
-            }
-            this.toast($r('app.string.beanDeleted'));
-            AppNav.back();
-          }
+          this.removeBean(bean);
         }
       }
     });
@@ -721,7 +782,7 @@ export struct BeanDetailPage {
   bottomBar(bean: Bean) {
     Row({ space: AppTheme.SPACE_MD }) {
       Column({ space: 2 }) {
-        Text($r('app.string.beanDetailRemain', Math.floor(BeanRules.remainOf(bean))))
+        Text($r('app.string.beanDetailRemain', this.gramsText(BeanRules.remainOf(bean))))
           .fontSize(AppTheme.FONT_TITLE)
           .fontWeight(AppTheme.WEIGHT_MEDIUM)
           .fontColor(AppTheme.TEXT_PRIMARY)

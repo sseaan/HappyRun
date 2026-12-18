@@ -7,8 +7,6 @@ import { StorageService } from '../services/storage';
 import { DeviceParamsVM } from '../viewmodels/DeviceParamsVM';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { CupStatsVM } from '../viewmodels/CupStatsVM';
-import { BeanVM } from '../viewmodels/BeanVM';
-import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
 import { DeviceService } from '../services/device-service';
 
 const DOMAIN: number = 0x0000;
@@ -28,18 +26,6 @@ export default class EntryAbility extends UIAbility {
     }).catch(() => {
     });
     CupStatsVM.load().catch(() => {
-    });
-    StorageService.loadBeans().then((encoded) => {
-      if (encoded !== null) {
-        BeanVM.restore(encoded);
-      }
-    }).catch(() => {
-    });
-    StorageService.loadCoffeeLogs().then((encoded) => {
-      if (encoded !== null) {
-        CoffeeLogVM.restore(encoded);
-      }
-    }).catch(() => {
     });
     StorageService.loadDevices().then((encoded) => {
       if (encoded !== null) {

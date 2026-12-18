@@ -56,20 +56,38 @@ export class StorageService {
     }
   }
 
-  private static async beanStore(): Promise<preferences.Preferences | null> {
+  /** 旧豆仓偏好库：读取失败直接抛出，由调用方按严格失败处理。 */
+  private static async beanStore(): Promise<preferences.Preferences> {
     if (StorageService.beanPrefs !== null) {
       return StorageService.beanPrefs;
     }
     const context: common.Context | null = StorageService.context;
     if (context === null) {
-      return null;
+      throw new Error('StorageService is not initialized');
     }
     try {
       const prefs: preferences.Preferences = await preferences.getPreferences(context, BEAN_STORE_NAME);
       StorageService.beanPrefs = prefs;
       return prefs;
     } catch (error) {
-      return null;
+      throw error as Error;
+    }
+  }
+
+  /** 严格读取旧偏好库字段：缺键返回 null，读取失败或类型不符抛出。 */
+  private static async readLegacyString(store: preferences.Preferences, key: string): Promise<string | null> {
+    try {
+      const exists: boolean = await store.has(key);
+      if (!exists) {
+        return null;
+      }
+      const value: preferences.ValueType = await store.get(key, '');
+      if (typeof value !== 'string') {
+        throw new Error(`Legacy library field ${key} is not a string`);
+      }
+      return value;
+    } catch (error) {
+      throw error as Error;
     }
   }
 
@@ -190,62 +208,16 @@ export class StorageService {
     }
   }
 
-  /** 豆仓记录（编码串，格式由 BeanVM 定义）。 */
-  static async saveBeans(encoded: string): Promise<void> {
-    try {
-      const store: preferences.Preferences | null = await StorageService.beanStore();
-      if (store === null) {
-        return;
-      }
-      await store.put(KEY_BEANS, encoded);
-      await store.flush();
-    } catch (error) {
-      // 忽略持久化失败。
-    }
-  }
-
+  /** 旧偏好库豆仓记录（严格读取，缺键 null，读取或类型错误抛出）。 */
   static async loadBeans(): Promise<string | null> {
-    try {
-      const store: preferences.Preferences | null = await StorageService.beanStore();
-      if (store === null) {
-        return null;
-      }
-      if (!await store.has(KEY_BEANS)) {
-        return null;
-      }
-      return String(await store.get(KEY_BEANS, ''));
-    } catch (error) {
-      return null;
-    }
+    const store: preferences.Preferences = await StorageService.beanStore();
+    return await StorageService.readLegacyString(store, KEY_BEANS);
   }
 
-  /** 咖啡摄入记录（编码串，格式由 CoffeeLogVM 定义）。 */
-  static async saveCoffeeLogs(encoded: string): Promise<void> {
-    try {
-      const store: preferences.Preferences | null = await StorageService.beanStore();
-      if (store === null) {
-        return;
-      }
-      await store.put(KEY_COFFEE_LOGS, encoded);
-      await store.flush();
-    } catch (error) {
-      // 忽略持久化失败。
-    }
-  }
-
+  /** 旧偏好库咖啡记录（严格读取，缺键 null，读取或类型错误抛出）。 */
   static async loadCoffeeLogs(): Promise<string | null> {
-    try {
-      const store: preferences.Preferences | null = await StorageService.beanStore();
-      if (store === null) {
-        return null;
-      }
-      if (!await store.has(KEY_COFFEE_LOGS)) {
-        return null;
-      }
-      return String(await store.get(KEY_COFFEE_LOGS, ''));
-    } catch (error) {
-      return null;
-    }
+    const store: preferences.Preferences = await StorageService.beanStore();
+    return await StorageService.readLegacyString(store, KEY_COFFEE_LOGS);
   }
 
   /** 清除本地设置：偏好全部清空（“清除本地设置”，不含豆仓）。 */

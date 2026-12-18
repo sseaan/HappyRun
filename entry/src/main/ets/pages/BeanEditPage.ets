@@ -13,6 +13,7 @@ import {
 } from '../domain/bean';
 import { BeanVM } from '../viewmodels/BeanVM';
 import { BeanImageService } from '../services/bean-image';
+import { ImageDraft } from '../services/image-draft';
 import { BeanStageBar } from '../components/BeanStageBar';
 
 const OPTION_CATEGORY: number = 0;
@@ -57,7 +58,13 @@ export struct BeanEditPage {
   @State private draftId: string = BeanVM.newId();
   @State private imageUri: string = '';
   @State private cuttingOut: boolean = false;
-  private originalImageUri: string = '';
+  /** 本次编辑中新选/新抠的草稿图集合；已保存旧图由 VM 提交成功后统一清理。 */
+  private imageDraft: ImageDraft = new ImageDraft();
+  /** 本次选图/抠图操作代次，用于丢弃迟到的异步结果。 */
+  private imageEpoch: number = 0;
+  private picking: boolean = false;
+  private submitting: boolean = false;
+  private disposed: boolean = false;
   @State private name: string = '';
   @State private gramsText: string = '';
   @State private consumedText: string = '';
@@ -105,6 +112,7 @@ export struct BeanEditPage {
   ];
 
   aboutToAppear(): void {
+    this.disposed = false;
     if (this.beanId.length > 0) {
       const bean: Bean | null = BeanVM.find(this.beanId);
       if (bean !== null) {
@@ -138,7 +146,6 @@ export struct BeanEditPage {
         this.grinderText = this.plainNumber(bean.grinderSetting);
         this.flowText = this.plainNumber(bean.flowRate);
         this.imageUri = bean.imageUri;
-        this.originalImageUri = bean.imageUri;
       }
     }
     if (this.roastDate.length === 0) {
@@ -146,11 +153,28 @@ export struct BeanEditPage {
     }
   }
 
+  aboutToDisappear(): void {
+    this.disposed = true;
+    this.imageEpoch += 1;
+    this.imageDraft.dispose();
+  }
+
+  private normalizeNumber(value: number): number {
+    if (!Number.isFinite(value)) {
+      return 0;
+    }
+    return Number(value.toPrecision(12));
+  }
+
+  private numberText(value: number): string {
+    return `${this.normalizeNumber(value)}`;
+  }
+
   private plainNumber(value: number): string {
     if (value <= 0) {
       return '';
     }
-    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+    return this.numberText(value);
   }
 
   private copyNumbers(values: number[]): number[] {
@@ -222,12 +246,11 @@ export struct BeanEditPage {
 
   /** 剩余克数由「整包 − 累计已减少」实时换算，不再单独输入。 */
   private remainValue(): number {
-    return Math.max(0, this.gramsValue() - this.consumedValue());
+    return this.normalizeNumber(Math.max(0, this.gramsValue() - this.consumedValue()));
   }
 
   private formatGrams(value: number): string {
-    const rounded: number = Math.round(value * 10) / 10;
-    return Number.isInteger(rounded) ? rounded.toString() : rounded.toFixed(1);
+    return this.numberText(Math.max(0, value));
   }
 
   private dayValue(kind: number): number {
@@ -495,31 +518,95 @@ export struct BeanEditPage {
   }
 
   private async pickImage(): Promise<void> {
+    if (this.cuttingOut || this.picking || this.submitting || this.disposed) {
+      return;
+    }
     const beanId: string = this.beanId.length > 0 ? this.beanId : this.draftId;
-    const original: string | null = await BeanImageService.pick(beanId);
+    this.picking = true;
+    this.imageEpoch += 1;
+    const epoch: number = this.imageEpoch;
+    const token: number = this.imageDraft.begin();
+    let original: string | null = null;
+    try {
+      original = await BeanImageService.pick(beanId);
+    } catch (error) {
+      original = null;
+    }
+    this.picking = false;
+    if (this.disposed || this.submitting || epoch !== this.imageEpoch) {
+      if (original !== null) {
+        this.imageDraft.accept(token, original);
+      }
+      return;
+    }
     if (original === null) {
       this.toast($r('app.string.beanImageNotSelected'));
       return;
     }
-    this.imageUri = original;
+    // 抠图期间保持上一张显示；原图先只作为抠图输入，待抠图结束后再一并交给草稿，
+    // 避免离页/清理时把正在读取的输入文件提前删除。
     this.cuttingOut = true;
-    const cutout: string | null = await BeanImageService.cutout(original, beanId);
-    this.cuttingOut = false;
+    let cutout: string | null = null;
+    try {
+      cutout = await BeanImageService.cutout(original, beanId);
+    } catch (error) {
+      cutout = null;
+    }
+    if (epoch === this.imageEpoch) {
+      this.cuttingOut = false;
+    }
+    if (this.disposed || this.submitting || epoch !== this.imageEpoch) {
+      this.imageDraft.accept(token, original);
+      if (cutout !== null) {
+        this.imageDraft.accept(token, cutout);
+      }
+      return;
+    }
+    let nextImage: string = '';
+    let cutoutFailed: boolean = false;
     if (cutout !== null) {
-      this.imageUri = cutout;
-      BeanImageService.remove(original);
-    } else {
+      if (this.imageDraft.accept(token, original)) {
+        if (this.imageDraft.accept(token, cutout)) {
+          nextImage = cutout;
+        } else {
+          nextImage = original;
+        }
+      } else {
+        this.imageDraft.accept(token, cutout);
+      }
+    } else if (this.imageDraft.accept(token, original)) {
+      nextImage = original;
+      cutoutFailed = true;
+    }
+    if (nextImage.length > 0) {
+      this.imageUri = nextImage;
+    }
+    if (cutoutFailed) {
       this.toast($r('app.string.beanImageCutoutFailed'));
     }
   }
 
   private removeImage(): void {
+    if (this.cuttingOut || this.picking || this.submitting || this.disposed) {
+      return;
+    }
+    this.imageEpoch += 1;
+    this.imageDraft.clear();
     this.imageUri = '';
   }
 
-  private onSave(): void {
+  private async onSave(): Promise<void> {
+    if (this.submitting || this.picking || this.disposed) {
+      return;
+    }
     if (this.cuttingOut) {
       this.toast($r('app.string.beanImageCuttingWait'));
+      return;
+    }
+    const editing: boolean = this.beanId.length > 0;
+    const previous: Bean | null = editing ? BeanVM.find(this.beanId) : null;
+    if (editing && previous === null) {
+      this.toast($r('app.string.globalErrorMessage'));
       return;
     }
     const name: string = this.name.trim();
@@ -538,7 +625,6 @@ export struct BeanEditPage {
       return;
     }
     const roastDate: string = this.roastDate.length > 0 ? this.roastDate : BeanRules.todayKey();
-    const previous: Bean | null = this.beanId.length > 0 ? BeanVM.find(this.beanId) : null;
     const stateChanged: boolean = previous === null || previous.storageEvents.length === 0 ||
       previous.storageOpened !== this.storageOpened ||
       previous.storageRefrigerated !== this.storageRefrigerated;
@@ -581,9 +667,25 @@ export struct BeanEditPage {
       this.optionalNumber(this.grinderText),
       this.optionalNumber(this.flowText)
     );
-    BeanVM.upsert(bean);
-    if (this.originalImageUri.length > 0 && this.originalImageUri !== this.imageUri) {
-      BeanImageService.remove(this.originalImageUri);
+    this.submitting = true;
+    this.imageEpoch += 1;
+    this.imageDraft.saving();
+    let saved: boolean = false;
+    try {
+      saved = await BeanVM.upsert(bean, this.beanId.length > 0);
+    } catch (error) {
+      saved = false;
+    }
+    this.submitting = false;
+    this.imageDraft.settle(saved);
+    if (!saved) {
+      if (!this.disposed) {
+        this.toast($r('app.string.globalErrorMessage'));
+      }
+      return;
+    }
+    if (this.disposed) {
+      return;
     }
     this.toast($r('app.string.beanSaved'));
     AppNav.back();

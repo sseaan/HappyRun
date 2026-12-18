@@ -55,12 +55,20 @@ export struct StatsPage {
   @State private detailLog: CoffeeLog = new CoffeeLog('', '', '', '', 0, 0, 0, 0, '', '', -1, 0, 0, 0, 0, 0, '', false, '', 1);
   /** 每天最新一条带照片贴纸的记录（月历格子叠加用）；随 syncState 重建。 */
   private dayStickers: Map<string, CoffeeLog> = new Map();
+  /** 正在删除的记录 id：防止重复提交，离页后不再改界面。 */
+  private deletingLogId: string = '';
+  private left: boolean = false;
 
   aboutToAppear(): void {
+    this.left = false;
     if (this.selectedDate.length === 0) {
       this.selectedDate = CoffeeLogVM.today();
     }
     this.syncState();
+  }
+
+  aboutToDisappear(): void {
+    this.left = true;
   }
 
   onLogsChanged(): void {
@@ -247,7 +255,11 @@ export struct StatsPage {
   }
 
   private formatNumber(value: number): string {
-    return Number.isInteger(value) ? value.toString() : value.toFixed(1);
+    if (!Number.isFinite(value)) {
+      return '0';
+    }
+    const rounded: number = Math.round(value * 1000000) / 1000000;
+    return `${rounded}`;
   }
 
   private percentOf(value: number, limit: number): number {
@@ -355,6 +367,9 @@ export struct StatsPage {
   }
 
   private confirmDelete(log: CoffeeLog): void {
+    if (this.deletingLogId.length > 0 || this.left) {
+      return;
+    }
     this.getUIContext().showAlertDialog({
       title: $r('app.string.statsDeleteTip'),
       message: log.beanName.length > 0 ? log.beanName : $r('app.string.statsLogNoBean'),
@@ -368,13 +383,36 @@ export struct StatsPage {
         value: $r('app.string.deleteTitle'),
         fontColor: AppTheme.ERROR,
         action: () => {
-          if (CoffeeLogVM.remove(log.id)) {
-            this.toast($r('app.string.statsDeleted'));
-            this.detailVisible = false;
-          }
+          this.deleteLog(log);
         }
       }
     });
+  }
+
+  private async deleteLog(log: CoffeeLog): Promise<void> {
+    if (this.deletingLogId.length > 0 || this.left) {
+      return;
+    }
+    const logId: string = log.id;
+    this.deletingLogId = logId;
+    let ok: boolean = false;
+    try {
+      ok = await CoffeeLogVM.remove(logId);
+    } catch (error) {
+      ok = false;
+    }
+    this.deletingLogId = '';
+    if (this.left) {
+      return;
+    }
+    if (ok) {
+      this.toast($r('app.string.statsDeleted'));
+      if (this.detailLog.id === logId) {
+        this.detailVisible = false;
+      }
+      return;
+    }
+    this.toast($r('app.string.globalErrorMessage'));
   }
 
   private recordSummary(log: CoffeeLog): string {
@@ -1121,7 +1159,7 @@ export struct StatsPage {
 
             if (this.detailLog.beanName.length > 0) {
               this.detailInfoRow($r('app.string.recordDetailBean'),
-                `${this.detailLog.beanName} · ${this.detailLog.doseGrams}g`)
+                `${this.detailLog.beanName} · ${this.formatNumber(this.detailLog.doseGrams)}g`)
             }
             if (this.detailLog.cost > 0) {
               this.detailInfoRow($r('app.string.recordDetailCost'),
@@ -1161,6 +1199,9 @@ export struct StatsPage {
             .layoutWeight(1)
             .textAlign(TextAlign.Center)
             .onClick(() => {
+              if (this.deletingLogId.length > 0) {
+                return;
+              }
               const logId: string = this.detailLog.id;
               this.detailVisible = false;
               AppNav.push(AppRoutes.COFFEE_LOG_EDIT, logId);

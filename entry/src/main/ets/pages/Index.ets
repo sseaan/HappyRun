@@ -1,4 +1,4 @@
-import { HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
+import { HdsNavDestination, HdsNavigation, HdsNavigationTitleMode } from '@kit.UIDesignKit';
 import { AppRoutes, AppNav } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar } from '../common/HdsTitleBar';
@@ -26,6 +26,10 @@ import { FloatingTabBar } from '../components/FloatingTabBar';
 import { DeviceAddSheet } from '../components/DeviceAddSheet';
 import { AddSheetMode, AddSheetVM } from '../viewmodels/AddSheetVM';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
+import { LibraryVM } from '../viewmodels/LibraryVM';
+
+const LIBRARY_READY: number = 2;
+const LIBRARY_FAILED: number = 3;
 
 /**
  * 唯一 Activity 级页面：持有 NavPathStack。
@@ -46,6 +50,8 @@ struct Index {
   private swiperIndex: number = ShellTab.DEVICES;
   @StorageProp('shellTab') @Watch('onTabChanged') tab: number = ShellTab.DEVICES;
   @StorageProp('addSheetMode') @Watch('onSheetMode') sheetMode: number = AddSheetMode.NONE;
+  @StorageProp('libraryState') libraryState: number = 0;
+  @StorageProp('safeAreaTopPx') safeAreaTopPx: number = 0;
   /** 自定义底部卡片是否显示。 */
   @State private sheetVisible: boolean = false;
 
@@ -75,6 +81,7 @@ struct Index {
     CupStatsVM.init();
     BeanVM.init();
     CoffeeLogVM.init();
+    LibraryVM.load();
     AddSheetVM.init();
     ShellVM.init();
     AppointmentVM.init();
@@ -84,9 +91,111 @@ struct Index {
     this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
   }
 
+  private libraryReady(): boolean {
+    return this.libraryState === LIBRARY_READY;
+  }
+
+  private topInset(): number {
+    if (this.safeAreaTopPx <= 0) {
+      return AppTheme.SPACE_LG;
+    }
+    return this.getUIContext().px2vp(this.safeAreaTopPx) + AppTheme.SPACE_LG;
+  }
+
+  @Builder
+  libraryStateCard(compact: boolean) {
+    Column({ space: AppTheme.SPACE_MD }) {
+      if (this.libraryState === LIBRARY_FAILED) {
+        SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+          .fontSize(compact ? AppTheme.ICON_LG : AppTheme.EMPTY_ART_ICON)
+          .fontColor([AppTheme.ERROR])
+        Text($r('app.string.libraryLoadFailedTitle'))
+          .fontSize(compact ? AppTheme.FONT_TITLE : AppTheme.FONT_HEADING)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+        Text($r('app.string.libraryLoadFailedHint'))
+          .fontSize(compact ? AppTheme.FONT_CAPTION : AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .textAlign(TextAlign.Center)
+        Button($r('app.string.retryTitle'))
+          .height(AppTheme.RECOMMENDED_TOUCH)
+          .fontSize(compact ? AppTheme.FONT_BODY : AppTheme.FONT_TITLE)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.ON_ACCENT)
+          .backgroundColor(AppTheme.ACCENT)
+          .borderRadius(AppTheme.RECOMMENDED_TOUCH / 2)
+          .constraintSize({ minWidth: AppTheme.BOTTOM_BAR_MIN_WIDTH })
+          .onClick(() => {
+            LibraryVM.load();
+          })
+      } else {
+        LoadingProgress()
+          .width(AppTheme.LOADING_INDICATOR)
+          .height(AppTheme.LOADING_INDICATOR)
+          .color(AppTheme.ACCENT)
+        Text($r('app.string.libraryLoadingTitle'))
+          .fontSize(compact ? AppTheme.FONT_TITLE : AppTheme.FONT_HEADING)
+          .fontWeight(AppTheme.WEIGHT_MEDIUM)
+          .fontColor(AppTheme.TEXT_PRIMARY)
+        Text($r('app.string.libraryLoadingHint'))
+          .fontSize(compact ? AppTheme.FONT_CAPTION : AppTheme.FONT_BODY)
+          .fontColor(AppTheme.TEXT_SECONDARY)
+          .textAlign(TextAlign.Center)
+      }
+    }
+    .width('100%')
+    .padding(AppTheme.CARD_PADDING)
+    .backgroundColor(AppTheme.CARD_BG)
+    .borderRadius(AppTheme.CARD_RADIUS)
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  libraryStateView(pageTitle: Resource) {
+    Column({ space: AppTheme.SPACE_LG }) {
+      Text(pageTitle)
+        .fontSize(AppTheme.FONT_DISPLAY)
+        .fontWeight(AppTheme.WEIGHT_BOLD)
+        .fontColor(AppTheme.TEXT_PRIMARY)
+        .width('100%')
+      this.libraryStateCard(false)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({
+      left: AppTheme.PAGE_PADDING,
+      right: AppTheme.PAGE_PADDING,
+      top: this.topInset(),
+      bottom: AppTheme.CONTENT_BOTTOM_INSET_TABS
+    })
+    .backgroundColor(AppTheme.BG)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  libraryBlockedDestination() {
+    HdsNavDestination() {
+      this.libraryStateView($r('app.string.libraryDataTitle'))
+    }
+    .hideTitleBar(true)
+  }
+
   @Builder
   routeMap(name: string, param: Object) {
-    if (name === AppRoutes.CONNECT) {
+    if (name === AppRoutes.BEAN_DETAIL || name === AppRoutes.BEAN_EDIT ||
+      name === AppRoutes.COFFEE_LOG_ADD || name === AppRoutes.COFFEE_LOG_EDIT) {
+      if (!this.libraryReady()) {
+        this.libraryBlockedDestination()
+      } else if (name === AppRoutes.BEAN_DETAIL) {
+        BeanDetailPage({ beanId: this.routeParam(param) })
+      } else if (name === AppRoutes.BEAN_EDIT) {
+        BeanEditPage({ beanId: this.routeParam(param) })
+      } else if (name === AppRoutes.COFFEE_LOG_ADD) {
+        CoffeeLogEditPage({ initialBeanId: this.routeParam(param) })
+      } else {
+        CoffeeLogEditPage({ initialLogId: this.routeParam(param) })
+      }
+    } else if (name === AppRoutes.CONNECT) {
       ConnectPage({ fromControl: false })
     } else if (name === AppRoutes.RECONNECT) {
       ConnectPage({ fromControl: true })
@@ -96,14 +205,6 @@ struct Index {
       SettingPage()
     } else if (name === AppRoutes.CUP_STATS) {
       CupStatsPage()
-    } else if (name === AppRoutes.BEAN_DETAIL) {
-      BeanDetailPage({ beanId: this.routeParam(param) })
-    } else if (name === AppRoutes.BEAN_EDIT) {
-      BeanEditPage({ beanId: this.routeParam(param) })
-    } else if (name === AppRoutes.COFFEE_LOG_ADD) {
-      CoffeeLogEditPage({ initialBeanId: this.routeParam(param) })
-    } else if (name === AppRoutes.COFFEE_LOG_EDIT) {
-      CoffeeLogEditPage({ initialLogId: this.routeParam(param) })
     } else if (name === AppRoutes.MORE_SETTINGS) {
       MoreSettingsPage()
     } else if (name === AppRoutes.APPOINTMENT) {
@@ -188,10 +289,14 @@ struct Index {
       .width('100%')
       .padding({ top: AppTheme.SPACE_SM, bottom: AppTheme.SPACE_XS })
 
-      this.addMenuRow(1, $r('sys.symbol.bag_fill'), $r('app.string.addMenuBean'),
-        $r('app.string.addMenuBeanDesc'))
-      this.addMenuRow(2, $r('sys.symbol.bolt_fill'), $r('app.string.addMenuLog'),
-        $r('app.string.addMenuLogDesc'))
+      if (this.libraryReady()) {
+        this.addMenuRow(1, $r('sys.symbol.bag_fill'), $r('app.string.addMenuBean'),
+          $r('app.string.addMenuBeanDesc'))
+        this.addMenuRow(2, $r('sys.symbol.bolt_fill'), $r('app.string.addMenuLog'),
+          $r('app.string.addMenuLogDesc'))
+      } else {
+        this.libraryStateCard(true)
+      }
     }
     .width('100%')
     .padding({
@@ -278,8 +383,25 @@ struct Index {
         // 根 Swiper：三个根页左右滑动切换，带 280ms 原生位移动画。
         Swiper(this.swiperController) {
           DeviceListPage()
-          BeanCellarPage()
-          StatsPage()
+          Stack() {
+            if (this.libraryReady()) {
+              BeanCellarPage()
+            } else {
+              this.libraryStateView($r('app.string.beanCellarTitle'))
+            }
+          }
+          .width('100%')
+          .height('100%')
+
+          Stack() {
+            if (this.libraryReady()) {
+              StatsPage()
+            } else {
+              this.libraryStateView($r('app.string.recordTab'))
+            }
+          }
+          .width('100%')
+          .height('100%')
         }
         .indicator(false)
         .loop(false)
