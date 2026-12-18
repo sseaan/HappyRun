@@ -16,17 +16,18 @@ export class AppConfig {
 
   // —— 工作参数（范围 / 步进 / 默认值，来自设备 0x17 回包）——
   static readonly PRE_SOAK_MIN: number = 0;
-  static readonly PRE_SOAK_MAX: number = 20;
+  static readonly PRE_SOAK_MAX: number = 10;
   static readonly PRE_SOAK_STEP: number = 1;
   static readonly PRE_SOAK_DEFAULT: number = 0;
 
   static readonly STANDSTILL_MIN: number = 0;
-  static readonly STANDSTILL_MAX: number = 20;
+  static readonly STANDSTILL_MAX: number = 10;
   static readonly STANDSTILL_STEP: number = 1;
   static readonly STANDSTILL_DEFAULT: number = 0;
 
   static readonly EXTRACTION_TIME_MIN: number = 30;
-  static readonly EXTRACTION_TIME_MAX: number = 360;
+  // 0x18 用单字节表示秒数，250 是可编码的最高 10 秒档。
+  static readonly EXTRACTION_TIME_MAX: number = 250;
   static readonly EXTRACTION_TIME_STEP: number = 10;
   static readonly EXTRACTION_TIME_DEFAULT: number = 30;
 

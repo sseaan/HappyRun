@@ -1,4 +1,7 @@
+import { PcmDeviceState, runStateOfMode } from '../../domain/device-state';
 import { BleScanDevice } from './ble-constants';
+import { PcmCommandId } from './pcm-commands';
+import { PcmFrameCodec } from './pcm-frame';
 import { BleTransport, ScanListener } from './ble-transport';
 
 /**
@@ -8,6 +11,9 @@ import { BleTransport, ScanListener } from './ble-transport';
  * 设备状态回包按真机布局构造（电量/水温/状态/错误码）。
  */
 export class LoopbackBleTransport implements BleTransport {
+  private state: PcmDeviceState = PcmDeviceState.STANDBY;
+  private presetF: number = 140;
+  private params: number[] = [8, 1, 0, 10, 2, 0, 10, 120, 30, 250, 1, 15];
   private scanListener: ScanListener | null = null;
   private bytesListener: ((bytes: number[]) => void) | null = null;
   private connectionListener: ((connected: boolean, reason: number) => void) | null = null;
@@ -42,7 +48,7 @@ export class LoopbackBleTransport implements BleTransport {
   }
 
   async write(bytes: number[]): Promise<boolean> {
-    const reply: number[] = LoopbackBleTransport.reply(bytes);
+    const reply: number[] = this.reply(bytes);
     if (reply.length === 0) {
       return true;
     }
@@ -67,22 +73,55 @@ export class LoopbackBleTransport implements BleTransport {
     return 20;
   }
 
-  /** 极简回包：状态/温度/时间/其它命令一律回固定布局。 */
-  private static reply(request: number[]): number[] {
-    if (request.length < 5) {
+  /** 生成设备响应，测试传输可单独控制通知和写入完成的顺序。 */
+  protected reply(request: number[]): number[] {
+    const frame = PcmFrameCodec.parse(request);
+    if (frame === null) {
       return [];
     }
-    const command: number = request[4];
-    if (command === 0x00) {
-      return LoopbackBleTransport.wrap(command, [0x01, 78, 0, 25, 0, 0]);
+    const command = frame.command;
+    const data = frame.payload;
+    switch (command) {
+      case PcmCommandId.DEVICE_STATE:
+        return LoopbackBleTransport.wrap(command, [1, 78, 0xc4, 25, this.state, 0]);
+      case PcmCommandId.SET_WORK_STATE:
+        if (data.length !== 2) {
+          return [];
+        }
+        this.state = data[1] === 1 ? runStateOfMode(data[0]) : PcmDeviceState.STANDBY;
+        return LoopbackBleTransport.wrap(command, [1]);
+      case PcmCommandId.SET_TIME:
+        return LoopbackBleTransport.wrap(command, [1]);
+      case PcmCommandId.GET_DEVICE_INFO:
+        // 两段合并后的 0.0.2 / 0.0.2 / PCM03SMAXP。
+        return LoopbackBleTransport.wrap(command, [25, 5, 48, 46, 48, 46, 50, 5, 48, 46, 48, 46, 50,
+          10, 80, 67, 77, 48, 51, 83, 77, 65, 88, 80, 9, 0, 0, 0, 0, 0]);
+      case PcmCommandId.GET_TEMP_SETTING:
+        return LoopbackBleTransport.wrap(command, [100, 208, this.presetF]);
+      case PcmCommandId.SET_TEMP_SETTING:
+        if (data.length !== 1) {
+          return [];
+        }
+        this.presetF = data[0];
+        return LoopbackBleTransport.wrap(command, [this.presetF]);
+      case PcmCommandId.GET_WORK_PARAM:
+        return LoopbackBleTransport.wrap(command, this.params);
+      case PcmCommandId.SET_WORK_PARAM:
+        if (data.length !== 4) {
+          return [];
+        }
+        this.params[0] = data[0];
+        this.params[1] = data[1];
+        this.params[4] = data[2];
+        this.params[7] = data[3];
+        return LoopbackBleTransport.wrap(command, [1]);
+      case PcmCommandId.WORK_PARAM_TAIL:
+        this.params = [8, 1, 0, 10, 2, 0, 10, 120, 30, 250, 1, 15];
+        this.presetF = 140;
+        return LoopbackBleTransport.wrap(command, [1]);
+      default:
+        return LoopbackBleTransport.wrap(command, []);
     }
-    if (command === 0x15) {
-      return LoopbackBleTransport.wrap(command, [100, 208, 140]);
-    }
-    if (command === 0x04) {
-      return LoopbackBleTransport.wrap(command, []);
-    }
-    return LoopbackBleTransport.wrap(command, []);
   }
 
   /** 供测试用：把负载封成一帧（不带 XOR 变体）。 */

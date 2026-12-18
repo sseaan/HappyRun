@@ -8,6 +8,8 @@
  *   写方向字节顺序在部分命令上仍是 B（无实机回环验证）。
  */
 
+import { isValidPresetTemperature, isValidWorkParams } from '../../domain/device-params';
+
 /** 命令号（A）。 */
 export class PcmCommandId {
   static readonly DEVICE_STATE: number = 0x00;
@@ -190,7 +192,10 @@ export class PcmCommands {
 
   /** 设置预设温度（A：1 字节，模型单位华氏）。 */
   static setTemperature(fahrenheit: number): PcmPacket {
-    return new PcmPacket(PcmCommandId.SET_TEMP_SETTING, [Math.round(fahrenheit) & 0xff]);
+    if (!isValidPresetTemperature(fahrenheit)) {
+      throw new RangeError('Invalid preset temperature');
+    }
+    return new PcmPacket(PcmCommandId.SET_TEMP_SETTING, [fahrenheit]);
   }
 
   /**
@@ -208,14 +213,10 @@ export class PcmCommands {
    */
   static setWorkParams(preSoakSeconds: number, standstillSeconds: number,
     extractionSeconds: number, flow: number): PcmPacket[] {
-    return [
-      new PcmPacket(PcmCommandId.SET_WORK_PARAM, [
-        flow & 0xff,
-        preSoakSeconds & 0xff,
-        standstillSeconds & 0xff,
-        extractionSeconds & 0xff
-      ])
-    ];
+    if (!isValidWorkParams(preSoakSeconds, standstillSeconds, extractionSeconds, flow)) {
+      return [];
+    }
+    return [new PcmPacket(PcmCommandId.SET_WORK_PARAM, [flow, preSoakSeconds, standstillSeconds, extractionSeconds])];
   }
 
   static reset(): PcmPacket[] {
@@ -242,12 +243,18 @@ export class PcmCommands {
     if (payload.length < 6) {
       return null;
     }
-    return new PcmDeviceSnapshot(payload[1], payload[3], payload[4], payload[5]);
+    const battery: number = payload[1];
+    const state: number = payload[4];
+    if (battery < 0 || battery > 100 || state < 0 || state > 6) {
+      return null;
+    }
+    return new PcmDeviceSnapshot(battery, payload[3], state, payload[5]);
   }
 
   /** 温度设置：`[最低℉, 最高℉, 预设℉]`（A）。 */
   static parseTempSetting(payload: number[]): PcmTempSetting | null {
-    if (payload.length < 3) {
+    if (payload.length !== 3 || !isValidPresetTemperature(payload[2]) ||
+      payload[2] < payload[0] || payload[2] > payload[1]) {
       return null;
     }
     return new PcmTempSetting(payload[0], payload[1], payload[2]);
@@ -302,7 +309,8 @@ export class PcmCommands {
    * 旧实现把 12 字节按三段 (min,max,value) 分组，与设备实际布局不符。
    */
   static parseWorkParams(payload: number[]): PcmWorkParams | null {
-    if (payload.length < 8) {
+    // Web v1.2.0 接受至少 17 字节，本机型按已知 12 字节负载严格校验。
+    if (payload.length !== 12 || !isValidWorkParams(payload[1], payload[4], payload[7], payload[0])) {
       return null;
     }
     return new PcmWorkParams(payload[0], payload[1], payload[4], payload[7]);

@@ -35,7 +35,7 @@ export function modelTemperature(display: number, unit: number): number {
     : Math.round(display);
 }
 
-/** 温度范围与默认值：直接沿用 APK 的华氏区间（100–208℉ ≈ 38–98℃）。 */
+/** 设备预设温度范围与默认值。 */
 export class ParamLimits {
   static readonly TEMP_MIN_F: number = AppConfig.TEMP_MIN_F;
   static readonly TEMP_MAX_F: number = AppConfig.TEMP_MAX_F;
@@ -113,6 +113,42 @@ export class DeviceParams {
     this.flow = flow;
     this.unit = unit;
   }
+}
+
+export function isValidPresetTemperature(fahrenheit: number): boolean {
+  return Number.isInteger(fahrenheit) && fahrenheit >= AppConfig.TEMP_MIN_F && fahrenheit <= AppConfig.TEMP_MAX_F;
+}
+
+export function isValidWorkParams(preSoak: number, standstill: number, extraction: number, flow: number): boolean {
+  return Number.isInteger(preSoak) && preSoak >= AppConfig.PRE_SOAK_MIN && preSoak <= AppConfig.PRE_SOAK_MAX &&
+    Number.isInteger(standstill) && standstill >= AppConfig.STANDSTILL_MIN && standstill <= AppConfig.STANDSTILL_MAX &&
+    Number.isInteger(extraction) && extraction >= AppConfig.EXTRACTION_TIME_MIN &&
+    extraction <= AppConfig.EXTRACTION_TIME_MAX &&
+    (extraction - AppConfig.EXTRACTION_TIME_MIN) % AppConfig.EXTRACTION_TIME_STEP === 0 &&
+    Number.isInteger(flow) && flow >= AppConfig.FLOW_MIN && flow <= AppConfig.FLOW_MAX;
+}
+
+function normalizeValue(value: number, min: number, max: number, fallback: number, step: number = 1): number {
+  if (!Number.isFinite(value)) {
+    return fallback;
+  }
+  const bounded: number = Math.max(min, Math.min(max, value));
+  return min + Math.round((bounded - min) / step) * step;
+}
+
+/** 只用于载入旧数据。新草稿与设备回读必须按原值校验。 */
+export function normalizeDeviceParams(params: DeviceParams): DeviceParams {
+  return new DeviceParams(
+    normalizeValue(params.presetTemperatureF, AppConfig.TEMP_MIN_F, AppConfig.TEMP_MAX_F, ParamLimits.TEMP_DEFAULT_F),
+    normalizeValue(params.preSoakSeconds, AppConfig.PRE_SOAK_MIN, AppConfig.PRE_SOAK_MAX, AppConfig.PRE_SOAK_DEFAULT),
+    normalizeValue(params.standstillSeconds, AppConfig.STANDSTILL_MIN, AppConfig.STANDSTILL_MAX,
+      AppConfig.STANDSTILL_DEFAULT),
+    normalizeValue(params.extractionSeconds, AppConfig.EXTRACTION_TIME_MIN, AppConfig.EXTRACTION_TIME_MAX,
+      AppConfig.EXTRACTION_TIME_DEFAULT, AppConfig.EXTRACTION_TIME_STEP),
+    params.flow < AppConfig.FLOW_MIN ? AppConfig.FLOW_DEFAULT :
+      normalizeValue(params.flow, AppConfig.FLOW_MIN, AppConfig.FLOW_MAX, AppConfig.FLOW_DEFAULT),
+    params.unit === TemperatureUnit.FAHRENHEIT ? TemperatureUnit.FAHRENHEIT : TemperatureUnit.CELSIUS
+  );
 }
 
 /** 默认参数（设备未回读前的兜底值）。 */

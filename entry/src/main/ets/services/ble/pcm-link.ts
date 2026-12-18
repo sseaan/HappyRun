@@ -3,6 +3,7 @@ import { BleConstants, BleScanDevice, FragStatus, ProtocolMode } from './ble-con
 import { BleTransport } from './ble-transport';
 import { FrameFragmenter, FrameReassembler, PcmFrame, PcmFrameCodec } from './pcm-frame';
 import {
+  PcmCommandId,
   PcmCommands,
   PcmDeviceInfo,
   PcmDeviceSnapshot,
@@ -12,10 +13,6 @@ import {
   toBrewMode
 } from './pcm-commands';
 
-/**
- * 链路层日志：用 console 输出并带 `HappyRunBle` 前缀。
- * 这样协议层不依赖 HarmonyOS 的 hilog 模块，能在 node 下跑协议自测。
- */
 function linkLog(message: string): void {
   console.info('HappyRunBle: ' + message);
 }
@@ -30,40 +27,47 @@ export enum LinkStage {
   FAILED = 5
 }
 
-/** 设备快照回调。 */
 export type SnapshotListener = (snapshot: PcmDeviceSnapshot) => void;
-
-/** 断连回调。 */
 export type LinkLostListener = (reason: number) => void;
+type CommandResult = PcmDeviceSnapshot | PcmTempSetting | PcmWorkParams | PcmDeviceInfo | null;
+const WRITE_TIMEOUT_MS: number = 1000;
 
-/** 一条等待回包的命令。 */
+/** 单条命令仅在当前会话、当前 pending 项中有效。 */
 class PendingCommand {
   readonly packet: PcmPacket;
-  readonly resolve: (ok: boolean) => void;
-  timerId: number;
-  attempts: number;
+  readonly generation: number;
+  readonly resolvers: Array<(ok: boolean) => void> = [];
+  timerId: number = -1;
+  attempts: number = 0;
+  writeStarted: boolean = false;
+  completed: boolean = false;
+  result: CommandResult = null;
 
-  constructor(packet: PcmPacket, resolve: (ok: boolean) => void) {
+  constructor(packet: PcmPacket, generation: number, resolve: (ok: boolean) => void) {
     this.packet = packet;
-    this.resolve = resolve;
-    this.timerId = -1;
-    this.attempts = 0;
+    this.generation = generation;
+    this.resolvers.push(resolve);
   }
 }
 
-/**
- * PCM 设备链路：连接 → 时间戳握手（协议回退）→ 读取配置 → 轮询状态。
- *
- * 时序依据（A/B）：PcmDevice.initConnect → initializeTimeProtocol（发时间包，
- * 成功即切到新协议/XOR，失败回退 legacy）→ getDeviceInfo / getTempSetting /
- * getDeviceWorkParam / getAppointment → readRealTimeData 轮询 getDeviceState。
- *
- * 命令重发 3 次、单次超时 4s（A）；帧分包按 MTU（B）。
- */
+class WriteJob {
+  readonly entry: PendingCommand;
+  readonly chunks: number[][];
+
+  constructor(entry: PendingCommand, chunks: number[][]) {
+    this.entry = entry;
+    this.chunks = chunks;
+  }
+}
+
+/** PCM 链路：连接会话、命令确认、分片写入与快照均由当前 generation 隔离。 */
 export class PcmLink {
   private readonly transport: BleTransport;
   private readonly reassembler: FrameReassembler = new FrameReassembler();
   private pending: Map<number, PendingCommand> = new Map<number, PendingCommand>();
+  private writeQueue: WriteJob[] = [];
+  private writingSession: number = -1;
+  private generation: number = 0;
   private stage: LinkStage = LinkStage.IDLE;
   private protocolMode: ProtocolMode = ProtocolMode.UNKNOWN;
   private rollingCode: number = BleConstants.ROLLING_CODE_MIN;
@@ -71,317 +75,393 @@ export class PcmLink {
   private snapshotListener: SnapshotListener | null = null;
   private lostListener: LinkLostListener | null = null;
   private lastSnapshot: PcmDeviceSnapshot | null = null;
+  private lastStateAt: number = 0;
+  private lastStateGeneration: number = -1;
+  private stateFailures: number = 0;
   private connected: boolean = false;
   private fragmentCommand: number = -1;
   private fragmentPayload: number[] = [];
 
   constructor(transport: BleTransport) {
     this.transport = transport;
-    this.transport.onNotification((bytes: number[]) => {
-      this.handleBytes(bytes);
-    });
-    this.transport.onConnectionChange((connected: boolean, reason: number) => {
-      this.handleConnectionChange(connected, reason);
-    });
   }
 
-  currentStage(): LinkStage {
-    return this.stage;
+  currentStage(): LinkStage { return this.stage; }
+  isConnected(): boolean { return this.connected; }
+
+  /** 当前链路代次。换机、断开或连接失效时递增。 */
+  sessionId(): number { return this.generation; }
+
+  /** 最近 5 秒内收到当前会话有效状态，且链路已完成初始化。 */
+  hasFreshState(): boolean {
+    const elapsed: number = Date.now() - this.lastStateAt;
+    return this.connected && this.stage === LinkStage.READY && this.lastStateGeneration === this.generation &&
+      this.lastStateAt > 0 && elapsed >= 0 && elapsed <= 5000;
   }
 
-  isConnected(): boolean {
-    return this.connected;
-  }
+  latestSnapshot(): PcmDeviceSnapshot | null { return this.lastSnapshot; }
+  setSnapshotListener(listener: SnapshotListener): void { this.snapshotListener = listener; }
+  setLinkLostListener(listener: LinkLostListener): void { this.lostListener = listener; }
 
-  latestSnapshot(): PcmDeviceSnapshot | null {
-    return this.lastSnapshot;
-  }
-
-  setSnapshotListener(listener: SnapshotListener): void {
-    this.snapshotListener = listener;
-  }
-
-  setLinkLostListener(listener: LinkLostListener): void {
-    this.lostListener = listener;
-  }
-
-  /** 扫描（透传传输层）。 */
   async scan(listener: (device: BleScanDevice) => void): Promise<boolean> {
-    if (!this.transport.isAvailable()) {
-      return false;
-    }
-    this.stage = LinkStage.SCANNING;
+    if (!this.transport.isAvailable()) return false;
+    if (this.stage !== LinkStage.READY && this.stage !== LinkStage.CONNECTING &&
+      this.stage !== LinkStage.INITIALIZING) this.stage = LinkStage.SCANNING;
     return this.transport.startScan(listener);
   }
 
-  stopScan(): void {
-    this.transport.stopScan();
-  }
+  stopScan(): void { this.transport.stopScan(); }
 
-  /**
-   * 连接 + 初始化。失败时抛 ConnectFailure 对应的错误文案键（调用方映射）。
-   */
   async connect(deviceId: string): Promise<void> {
+    const session: number = this.beginSession(LinkStage.CONNECTING);
+    this.transport.onNotification((bytes: number[]) => {
+      if (this.isSession(session)) this.handleBytes(bytes);
+    });
+    this.transport.onConnectionChange((connected: boolean, reason: number) => {
+      if (this.isSession(session)) this.handleConnectionChange(connected, reason);
+    });
     if (!this.transport.isAvailable()) {
-      this.stage = LinkStage.FAILED;
-      throw new Error(String(ConnectFailure.BLUETOOTH_OFF));
+      this.failConnect(session, ConnectFailure.BLUETOOTH_OFF);
     }
-    this.stage = LinkStage.CONNECTING;
-    const failure: number = await this.transport.connect(deviceId);
-    if (failure !== ConnectFailure.NONE) {
-      this.stage = LinkStage.FAILED;
-      // 传输层已区分“链路没连上 / 服务特征缺失 / 通知订阅失败”，直接透传。
-      throw new Error(String(failure));
+    let failure: number;
+    try {
+      failure = await this.transport.connect(deviceId);
+    } catch (error) {
+      this.failConnect(session, ConnectFailure.LINK_FAILED);
+      return;
     }
-    this.connected = true;
-    this.reassembler.reset();
-    this.stage = LinkStage.INITIALIZING;
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    if (failure !== ConnectFailure.NONE) this.failConnect(session, failure);
 
-    const handshake: boolean = await this.handshake();
-    if (!handshake) {
-      // 两代协议都收不到时间戳回应 → DeviceConnectionFailure.timestampTimeout。
-      this.stage = LinkStage.FAILED;
-      throw new Error(String(ConnectFailure.TIMESTAMP_TIMEOUT));
-    }
-    await this.readInitialConfig();
+    this.connected = true;
+    this.stage = LinkStage.INITIALIZING;
+    const handshake: boolean = await this.handshake(session);
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    if (!handshake) this.failConnect(session, ConnectFailure.TIMESTAMP_TIMEOUT);
+
+    // 配置回读尽力完成，不阻塞 READY；当前会话必须取得有效状态才算初始化成功。
+    await this.send(PcmCommands.readTempSetting());
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    await this.send(PcmCommands.readWorkParams());
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    await this.send(PcmCommands.readDeviceInfo());
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    await this.send(PcmCommands.readTodayCups());
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    const stateOk: boolean = await this.send(PcmCommands.readDeviceState());
+    if (!this.isSession(session)) throw new Error(String(ConnectFailure.DEVICE_DISCONNECTED));
+    if (!stateOk || this.lastStateGeneration !== session) this.failConnect(session, ConnectFailure.INIT_FAILED);
+
+    this.stateFailures = 0;
     this.stage = LinkStage.READY;
-    this.startPolling();
+    this.startPolling(session);
   }
 
   async disconnect(): Promise<void> {
-    this.stopPolling();
-    this.clearPending();
-    this.connected = false;
-    this.stage = LinkStage.IDLE;
-    this.protocolMode = ProtocolMode.UNKNOWN;
-    this.lastSnapshot = null;
+    this.beginSession(LinkStage.IDLE);
+    this.clearSessionData();
     await this.transport.disconnect();
   }
 
-  // —— 命令 ——
-
   async requestState(): Promise<PcmDeviceSnapshot | null> {
-    const ok: boolean = await this.send(PcmCommands.readDeviceState());
-    if (!ok) {
-      return null;
+    if (this.pending.has(PcmCommandId.DEVICE_STATE)) return null;
+    const session: number = this.generation;
+    const entry: PendingCommand | null = await this.sendEntry(PcmCommands.readDeviceState());
+    if (entry !== null && entry.result !== null) return entry.result as PcmDeviceSnapshot;
+    if (this.isSession(session) && this.stage === LinkStage.READY) {
+      this.stateFailures += 1;
+      if (this.stateFailures >= 3) this.failStateSession(session);
     }
-    return this.lastSnapshot;
+    return null;
   }
 
   async requestTempSetting(): Promise<PcmTempSetting | null> {
-    const ok: boolean = await this.send(PcmCommands.readTempSetting());
-    return ok ? this.tempSetting : null;
+    return await this.requestParsed<PcmTempSetting>(PcmCommands.readTempSetting());
   }
 
   tempSetting: PcmTempSetting | null = null;
   workParams: PcmWorkParams | null = null;
   deviceInfoValue: PcmDeviceInfo | null = null;
 
-  deviceInfo(): PcmDeviceInfo | null {
-    return this.deviceInfoValue;
-  }
+  deviceInfo(): PcmDeviceInfo | null { return this.deviceInfoValue; }
 
   async setTemperature(fahrenheit: number): Promise<boolean> {
-    return this.send(PcmCommands.setTemperature(fahrenheit));
+    let packet: PcmPacket | null = null;
+    try {
+      packet = PcmCommands.setTemperature(fahrenheit);
+    } catch (error) {
+      return false;
+    }
+    if (packet === null) return false;
+    return this.send(packet);
   }
 
   async setWorkParams(preSoakSeconds: number, standstillSeconds: number,
     extractionSeconds: number, flow: number): Promise<boolean> {
     const packets: PcmPacket[] = PcmCommands.setWorkParams(preSoakSeconds, standstillSeconds,
       extractionSeconds, flow);
+    if (packets.length === 0) return false;
     for (let index = 0; index < packets.length; index++) {
-      const ok: boolean = await this.send(packets[index]);
-      if (!ok) {
-        return false;
-      }
+      if (!await this.send(packets[index])) return false;
     }
     return true;
   }
 
-  /**
-   * 下发工作状态。入参是界面语义 WorkMode，这里显式转换成设备侧 BrewMode（预约模式字节不同，不能复用）。
-   * 成功后按 APK 的顺序补读今日杯数与工作参数（A：setWorkState 后跟随 0x19 / 0x17）。
-   */
+  /** ACK 仅确认设备收到命令；运行/待机状态必须由新的状态快照确认。 */
   async setWorkState(workMode: number, running: boolean): Promise<boolean> {
-    const ok: boolean = await this.send(PcmCommands.setWorkState(toBrewMode(workMode), running));
-    if (ok) {
-      await this.send(PcmCommands.readTodayCups());
-      await this.send(PcmCommands.readWorkParams());
-    }
-    return ok;
+    return this.send(PcmCommands.setWorkState(toBrewMode(workMode), running));
   }
 
-  /**
-   * 恢复默认（A：`PcmDevice.reset()`）：`0x20`(6 字节 0) → `0x23` → `0x02` → `0x19` → `0x17`。
-   * 任意一步失败即视为失败，与 APK 的“回读校验后提示”一致。
-   */
   async resetDevice(): Promise<boolean> {
+    const session: number = this.generation;
     const packets: PcmPacket[] = PcmCommands.reset();
     for (let index = 0; index < packets.length; index++) {
-      const ok: boolean = await this.send(packets[index]);
-      if (!ok) {
-        return false;
-      }
+      if (!this.isSession(session)) return false;
+      if (!await this.send(packets[index])) return false;
+      if (!this.isSession(session)) return false;
     }
     return true;
   }
 
-  /** 读一次工作参数（保存后回读校验用）。 */
   async requestWorkParams(): Promise<PcmWorkParams | null> {
-    const ok: boolean = await this.send(PcmCommands.readWorkParams());
-    return ok ? this.workParams : null;
+    return await this.requestParsed<PcmWorkParams>(PcmCommands.readWorkParams());
   }
 
-  // —— 初始化与轮询 ——
+  private async requestParsed<T extends CommandResult>(packet: PcmPacket): Promise<T | null> {
+    const entry: PendingCommand | null = await this.sendEntry(packet);
+    if (entry === null || !entry.completed || entry.result === null) return null;
+    return entry.result as T;
+  }
 
-  /**
-   * 时间戳握手（A：失败即 timestampTimeout）。
-   * 先试新协议 + XOR，再回退 legacy。
-   */
-  private async handshake(): Promise<boolean> {
-    // 真机实测顺序：0x7F + 普通校验和（官方 App 行为）→ 0x7F + XOR 尾巴（旧固件）→ 0x7E legacy。
+  private beginSession(stage: LinkStage): number {
+    this.generation += 1;
+    this.stopPolling();
+    this.clearPending();
+    this.writeQueue = [];
+    this.writingSession = -1;
+    this.reassembler.reset();
+    this.fragmentCommand = -1;
+    this.fragmentPayload = [];
+    this.connected = false;
+    this.stage = stage;
+    this.protocolMode = ProtocolMode.UNKNOWN;
+    this.rollingCode = BleConstants.ROLLING_CODE_MIN;
+    this.clearSessionData();
+    return this.generation;
+  }
+
+  private clearSessionData(): void {
+    this.lastSnapshot = null;
+    this.lastStateAt = 0;
+    this.lastStateGeneration = -1;
+    this.stateFailures = 0;
+    this.tempSetting = null;
+    this.workParams = null;
+    this.deviceInfoValue = null;
+  }
+
+  private isSession(session: number): boolean { return session === this.generation; }
+
+  private failConnect(session: number, failure: number): never {
+    if (this.isSession(session)) {
+      this.beginSession(LinkStage.FAILED);
+      // beginSession advances the generation, invalidating every continuation from this attempt.
+      void this.transport.disconnect();
+    }
+    throw new Error(String(failure));
+  }
+
+  private async handshake(session: number): Promise<boolean> {
     this.protocolMode = ProtocolMode.TRYING_NEW;
-    if (await this.send(PcmCommands.setTime(new Date()))) {
-      linkLog('handshake ok: new protocol (0x7F, plain checksum)');
+    if (await this.send(PcmCommands.setTime(new Date())) && this.isSession(session)) {
+      linkLog('handshake ok: new protocol (0x7F)');
       return true;
     }
+    if (!this.isSession(session)) return false;
     this.protocolMode = ProtocolMode.XOR;
-    if (await this.send(PcmCommands.setTime(new Date()))) {
+    if (await this.send(PcmCommands.setTime(new Date())) && this.isSession(session)) {
       linkLog('handshake ok: new protocol + XOR suffix');
       return true;
     }
+    if (!this.isSession(session)) return false;
     this.protocolMode = ProtocolMode.LEGACY;
-    if (await this.send(PcmCommands.setTime(new Date()))) {
+    if (await this.send(PcmCommands.setTime(new Date())) && this.isSession(session)) {
       linkLog('handshake ok: legacy 0x7E');
       return true;
     }
-    linkLog('handshake failed: no ack for 0x04 in any protocol mode');
+    linkLog('handshake failed: no valid response for 0x04');
     return false;
   }
 
-  /** 初始读取：温度设置与工作参数（失败不中断连接）。 */
-  private async readInitialConfig(): Promise<void> {
-    await this.send(PcmCommands.readTempSetting());
-    await this.send(PcmCommands.readWorkParams());
-    await this.send(PcmCommands.readDeviceInfo());
-    await this.send(PcmCommands.readTodayCups());
-    await this.send(PcmCommands.readDeviceState());
-  }
-
-  private startPolling(): void {
+  private startPolling(session: number): void {
     this.stopPolling();
     this.pollTimerId = setInterval(() => {
-      this.requestState().catch(() => {
-      });
+      if (this.isSession(session) && this.stage === LinkStage.READY &&
+        !this.pending.has(PcmCommandId.DEVICE_STATE)) {
+        this.requestState().catch(() => {});
+      }
     }, 1000);
   }
 
   private stopPolling(): void {
-    if (this.pollTimerId === -1) {
-      return;
-    }
+    if (this.pollTimerId === -1) return;
     clearInterval(this.pollTimerId);
     this.pollTimerId = -1;
   }
 
-  // —— 收发 ——
-
-  /** 只有显式 XOR 模式才追加 4 字节尾巴（真机实测：官方 App 默认不发尾巴）。 */
-  private usesXor(): boolean {
-    return this.protocolMode === ProtocolMode.XOR;
-  }
-
-  /** 发送魔数：新协议 0x7F，legacy 0x7E（真机实测：App 一律用 0x7F 发送，设备用 0x7E 回包）。 */
-  private usesNewMagic(): boolean {
-    return this.protocolMode !== ProtocolMode.LEGACY;
-  }
+  private usesXor(): boolean { return this.protocolMode === ProtocolMode.XOR; }
+  private usesNewMagic(): boolean { return this.protocolMode !== ProtocolMode.LEGACY; }
 
   private buildFrame(packet: PcmPacket): number[] {
     let frame: number[] = PcmFrameCodec.build(packet.command, packet.payload, this.usesNewMagic());
     if (this.usesXor()) {
       const rolling: number = this.rollingCode;
       this.rollingCode = this.rollingCode >= BleConstants.ROLLING_CODE_MAX
-        ? BleConstants.ROLLING_CODE_MIN
-        : this.rollingCode + 1;
+        ? BleConstants.ROLLING_CODE_MIN : this.rollingCode + 1;
       frame = PcmFrameCodec.wrapRollingCode(frame, rolling,
         Math.floor(Math.random() * 256), Math.floor(Math.random() * 256));
     }
     return frame;
   }
 
-  /** 发送一条命令并等待回包（重发 3 次、单次超时 4s）。 */
   private send(packet: PcmPacket): Promise<boolean> {
-    return new Promise<boolean>((resolve: (ok: boolean) => void) => {
-      if (!this.connected && this.stage !== LinkStage.INITIALIZING) {
-        resolve(false);
-        return;
+    return this.sendEntry(packet).then((entry: PendingCommand | null) => entry !== null && entry.completed);
+  }
+
+  private async sendEntry(packet: PcmPacket): Promise<PendingCommand | null> {
+    if (!this.connected && this.stage !== LinkStage.INITIALIZING) return null;
+
+    const existing: PendingCommand | undefined = this.pending.get(packet.command);
+    const isStop: boolean = packet.command === PcmCommandId.SET_WORK_STATE &&
+      packet.payload.length > 1 && packet.payload[1] === 0;
+    if (isStop && existing !== undefined) {
+      const existingIsStop: boolean = existing.packet.payload.length > 1 && existing.packet.payload[1] === 0;
+      if (existingIsStop) {
+        return new Promise<PendingCommand | null>((resolve: (entry: PendingCommand | null) => void) => {
+          existing.resolvers.push((ok: boolean) => resolve(ok ? existing : null));
+        });
       }
-      const existing: PendingCommand | undefined = this.pending.get(packet.command);
-      if (existing !== undefined) {
-        // 同命令在途：直接复用结果，避免回包串号。
-        resolve(false);
-        return;
-      }
-      const entry: PendingCommand = new PendingCommand(packet, resolve);
+      this.finish(existing, false);
+    } else if (existing !== undefined) {
+      return null;
+    }
+
+    return new Promise<PendingCommand | null>((resolve: (entry: PendingCommand | null) => void) => {
+      const session: number = this.generation;
+      const entry: PendingCommand = new PendingCommand(packet, session, (ok: boolean) => resolve(ok ? entry : null));
       this.pending.set(packet.command, entry);
-      this.transmit(entry);
+      this.transmit(entry, isStop);
     });
   }
 
-  private transmit(entry: PendingCommand): void {
+  private transmit(entry: PendingCommand, priority: boolean = false): void {
+    if (!this.isCurrent(entry)) return;
     entry.attempts += 1;
-    const frame: number[] = this.buildFrame(entry.packet);
-    const chunks: number[][] = FrameFragmenter.split(frame, this.transport.payloadSize());
-    let chain: Promise<boolean> = Promise.resolve(true);
-    for (let index = 0; index < chunks.length; index++) {
-      const chunk: number[] = chunks[index];
-      chain = chain.then((ok: boolean) => {
-        if (!ok) {
-          return false;
-        }
-        return this.transport.write(chunk);
-      });
+    let chunks: number[][];
+    try {
+      chunks = FrameFragmenter.split(this.buildFrame(entry.packet), this.transport.payloadSize());
+    } catch (error) {
+      this.finish(entry, false);
+      return;
     }
-    chain.then((ok: boolean) => {
+    const job: WriteJob = new WriteJob(entry, chunks);
+    if (priority) this.writeQueue.unshift(job);
+    else this.writeQueue.push(job);
+    this.drainWrites();
+  }
+
+  private drainWrites(): void {
+    if (this.writingSession === this.generation) return;
+    const job: WriteJob | undefined = this.writeQueue.shift();
+    if (job === undefined) return;
+    this.writingSession = job.entry.generation;
+    this.writeFrame(job).then(() => {
+      if (this.writingSession !== job.entry.generation) return;
+      this.writingSession = -1;
+      this.drainWrites();
+    });
+  }
+
+  private async writeFrame(job: WriteJob): Promise<void> {
+    const entry: PendingCommand = job.entry;
+    for (let index = 0; index < job.chunks.length; index++) {
+      if (!this.isCurrent(entry)) return;
+      entry.writeStarted = true;
+      let ok: boolean = false;
+      try {
+        ok = await this.writeWithTimeout(job.chunks[index]);
+      } catch (error) {
+        ok = false;
+      }
+      if (!this.isCurrent(entry)) return;
       if (!ok) {
         this.finish(entry, false);
         return;
       }
-      entry.timerId = setTimeout(() => {
-        if (entry.attempts < BleConstants.RESEND_TIMES) {
-          this.transmit(entry);
-          return;
+    }
+    // 通知可先于 write Promise 完成：完成后仅确认 pending 仍有效，绝不重新挂重试计时器。
+    if (!this.isCurrent(entry)) return;
+    entry.timerId = setTimeout(() => {
+      if (!this.isCurrent(entry)) return;
+      const noRetry: boolean = entry.packet.command === PcmCommandId.SET_WORK_STATE;
+      if (!noRetry && entry.attempts < BleConstants.RESEND_TIMES) this.transmit(entry);
+      else this.finish(entry, false);
+    }, BleConstants.COMMAND_TIMEOUT_MS);
+  }
+
+  private writeWithTimeout(bytes: number[]): Promise<boolean> {
+    return new Promise<boolean>((resolve: (ok: boolean) => void) => {
+      let settled: boolean = false;
+      const timer: number = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(false);
         }
-        this.finish(entry, false);
-      }, BleConstants.COMMAND_TIMEOUT_MS);
-    }).catch(() => {
-      this.finish(entry, false);
+      }, WRITE_TIMEOUT_MS);
+      this.transport.write(bytes).then((ok: boolean) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(ok);
+        }
+      }).catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(false);
+        }
+      });
     });
   }
 
+  private failStateSession(session: number): void {
+    if (!this.isSession(session)) return;
+    this.beginSession(LinkStage.FAILED);
+    void this.transport.disconnect();
+    const listener: LinkLostListener | null = this.lostListener;
+    if (listener !== null) listener(ConnectFailure.INIT_FAILED);
+  }
+
+  private isCurrent(entry: PendingCommand): boolean {
+    return this.isSession(entry.generation) && !entry.completed && this.pending.get(entry.packet.command) === entry;
+  }
+
   private finish(entry: PendingCommand, ok: boolean): void {
+    if (entry.completed) return;
     if (entry.timerId !== -1) {
       clearTimeout(entry.timerId);
       entry.timerId = -1;
     }
-    const current: PendingCommand | undefined = this.pending.get(entry.packet.command);
-    if (current !== undefined && current !== entry) {
-      return;
-    }
-    this.pending.delete(entry.packet.command);
-    entry.resolve(ok);
+    if (this.pending.get(entry.packet.command) === entry) this.pending.delete(entry.packet.command);
+    entry.completed = true;
+    const resolvers: Array<(ok: boolean) => void> = entry.resolvers.splice(0);
+    for (let index = 0; index < resolvers.length; index++) resolvers[index](ok);
   }
 
   private clearPending(): void {
     const entries: Array<PendingCommand> = Array.from(this.pending.values());
     this.pending.clear();
-    for (let index = 0; index < entries.length; index++) {
-      const entry: PendingCommand = entries[index];
-      if (entry.timerId !== -1) {
-        clearTimeout(entry.timerId);
-      }
-      entry.resolve(false);
-    }
+    for (let index = 0; index < entries.length; index++) this.finish(entries[index], false);
   }
 
   private handleBytes(bytes: number[]): void {
@@ -397,14 +477,9 @@ export class PcmLink {
     let parsed: PcmFrame | null = PcmFrameCodec.parse(frame);
     if (parsed === null && this.usesXor()) {
       const unwrapped = PcmFrameCodec.unwrapRollingCode(frame);
-      if (unwrapped !== null) {
-        parsed = PcmFrameCodec.parse(unwrapped.frame);
-      }
+      if (unwrapped !== null) parsed = PcmFrameCodec.parse(unwrapped.frame);
     }
-    if (parsed === null) {
-      return;
-    }
-    // 长度高字节高 2 位是分片状态：0x40 首片、0x80 中间片、0xC0 末片（真机实测）。
+    if (parsed === null) return;
     const fragment: number = (parsed.raw[1] >> 6) & 0x03;
     if (fragment === FragStatus.FIRST_PACK) {
       this.fragmentCommand = parsed.command;
@@ -412,9 +487,7 @@ export class PcmLink {
       return;
     }
     if (fragment === FragStatus.FRAGING) {
-      if (this.fragmentCommand === parsed.command) {
-        this.fragmentPayload = this.fragmentPayload.concat(parsed.payload);
-      }
+      if (this.fragmentCommand === parsed.command) this.fragmentPayload = this.fragmentPayload.concat(parsed.payload);
       return;
     }
     if (fragment === FragStatus.LAST_PACK) {
@@ -423,60 +496,96 @@ export class PcmLink {
         this.fragmentCommand = -1;
         this.fragmentPayload = [];
         this.dispatch(new PcmFrame(parsed.command, merged, parsed.raw));
-        return;
-      }
-      this.dispatch(parsed);
+      } else this.dispatch(parsed);
       return;
     }
     this.dispatch(parsed);
   }
 
   private dispatch(frame: PcmFrame): void {
-    if (frame.command === 0x00) {
+    const entry: PendingCommand | undefined = this.pending.get(frame.command);
+    if (frame.command === PcmCommandId.DEVICE_STATE) {
       const snapshot: PcmDeviceSnapshot | null = PcmCommands.parseDeviceState(frame.payload);
       if (snapshot !== null) {
         this.lastSnapshot = snapshot;
-        const listener: SnapshotListener | null = this.snapshotListener;
-        if (listener !== null) {
-          listener(snapshot);
+        this.lastStateAt = Date.now();
+        this.lastStateGeneration = this.generation;
+        this.stateFailures = 0;
+        if (entry !== undefined && entry.writeStarted) {
+          entry.result = snapshot;
+          this.finish(entry, true);
         }
-      }
-    } else if (frame.command === 0x15) {
+        if (this.connected) {
+          const listener: SnapshotListener | null = this.snapshotListener;
+          if (listener !== null) listener(snapshot);
+        }
+      } else if (entry !== undefined && entry.writeStarted) this.finish(entry, false);
+      return;
+    }
+
+    if (frame.command === PcmCommandId.GET_TEMP_SETTING) {
       const setting: PcmTempSetting | null = PcmCommands.parseTempSetting(frame.payload);
-      if (setting !== null) {
-        this.tempSetting = setting;
+      if (setting === null) {
+        if (entry !== undefined && entry.writeStarted) this.finish(entry, false);
+        return;
       }
-    } else if (frame.command === 0x18) {
+      this.tempSetting = setting;
+      this.completeParsed(entry, setting);
+      return;
+    }
+    if (frame.command === PcmCommandId.GET_WORK_PARAM) {
       const params: PcmWorkParams | null = PcmCommands.parseWorkParams(frame.payload);
-      if (params !== null) {
-        this.workParams = params;
+      if (params === null) {
+        if (entry !== undefined && entry.writeStarted) this.finish(entry, false);
+        return;
       }
-    } else if (frame.command === 0x08) {
+      this.workParams = params;
+      this.completeParsed(entry, params);
+      return;
+    }
+    if (frame.command === PcmCommandId.GET_DEVICE_INFO) {
       const info: PcmDeviceInfo | null = PcmCommands.parseDeviceInfo(frame.payload);
-      if (info !== null) {
-        this.deviceInfoValue = info;
+      if (info === null) {
+        if (entry !== undefined && entry.writeStarted) this.finish(entry, false);
+        return;
+      }
+      this.deviceInfoValue = info;
+      this.completeParsed(entry, info);
+      return;
+    }
+
+    if (entry === undefined || !entry.writeStarted) return;
+    if (frame.command === PcmCommandId.SET_TEMP_SETTING) {
+      const echoed: number = entry.packet.payload[0];
+      if (frame.payload.length !== 1 || frame.payload[0] !== echoed) {
+        this.finish(entry, false);
+        return;
+      }
+    } else if (frame.command === PcmCommandId.SET_WORK_STATE || frame.command === PcmCommandId.SET_TIME ||
+      frame.command === PcmCommandId.SET_WORK_PARAM) {
+      if (frame.payload.length !== 1 || frame.payload[0] !== 1) {
+        this.finish(entry, false);
+        return;
       }
     }
-    const entry: PendingCommand | undefined = this.pending.get(frame.command);
-    if (entry !== undefined) {
-      this.finish(entry, true);
-    }
+    this.finish(entry, true);
+  }
+
+  private completeParsed(entry: PendingCommand | undefined, value: CommandResult): void {
+    if (entry === undefined || !entry.writeStarted) return;
+    entry.result = value;
+    this.finish(entry, true);
   }
 
   private handleConnectionChange(connected: boolean, reason: number): void {
-    if (connected) {
+    if (connected) return;
+    if (this.stage === LinkStage.CONNECTING || this.stage === LinkStage.INITIALIZING) {
+      this.beginSession(LinkStage.FAILED);
       return;
     }
-    const wasConnected: boolean = this.connected;
-    this.connected = false;
-    this.stopPolling();
-    this.clearPending();
-    if (wasConnected) {
-      this.stage = LinkStage.FAILED;
-      const listener: LinkLostListener | null = this.lostListener;
-      if (listener !== null) {
-        listener(reason);
-      }
-    }
+    if (!this.connected) return;
+    this.beginSession(LinkStage.FAILED);
+    const listener: LinkLostListener | null = this.lostListener;
+    if (listener !== null) listener(reason);
   }
 }

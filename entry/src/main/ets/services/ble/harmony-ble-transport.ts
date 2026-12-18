@@ -15,10 +15,6 @@ function uuidMatches(uuid: string, shortUuid: string): boolean {
   return lower.startsWith('0000' + shortUuid + '-');
 }
 
-function shortOf(uuid: string): string {
-  return uuid.substring(4, 8).toLowerCase();
-}
-
 /** ArrayBuffer → number[]（ArkTS 不允许 Uint8Array 直接当 number[] 用）。 */
 function toHexText(bytes: number[]): string {
   let text: string = '';
@@ -62,6 +58,70 @@ function isBluetoothAddress(deviceId: string): boolean {
 
 /** 等链路上报 STATE_CONNECTED 的上限（真机通常 1–3 s）。 */
 const CONNECT_TIMEOUT_MS: number = 12000;
+const WRITE_TIMEOUT_MS: number = 4000;
+
+/** 每次连接独占回调、特征和等待项。关闭后平台仍可能投递旧事件。 */
+class GattSession {
+  readonly device: ble.GattClientDevice;
+  connected: boolean = false;
+  mtu: number = BleConstants.DEFAULT_MTU;
+  writeChar: ble.BLECharacteristic | null = null;
+  connectionCallback: ((state: ble.BLEConnectionChangeState) => void) | null = null;
+  changeCallback: ((characteristic: ble.BLECharacteristic) => void) | null = null;
+  mtuCallback: ((mtu: number) => void) | null = null;
+  connectResolver: (() => void) | null = null;
+  mtuResolver: (() => void) | null = null;
+  private waits: Set<() => void> = new Set<() => void>();
+
+  constructor(device: ble.GattClientDevice) {
+    this.device = device;
+  }
+
+  /** 先注册取消操作再调用平台，兼容同步回调和永不返回的原生 Promise。 */
+  wait<T>(timeout: number, start: (resolve: (value: T) => void, reject: (error: Error) => void) => void): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let timer: number = -1;
+      const fail = (error: Error): void => {
+        if (this.waits.delete(cancel)) {
+          clearTimeout(timer);
+          reject(error);
+        }
+      };
+      const cancel = (): void => fail(new Error('GATT session closed'));
+      this.waits.add(cancel);
+      timer = setTimeout(() => fail(new Error('GATT timeout')), timeout);
+      try {
+        start((value: T): void => {
+          if (this.waits.delete(cancel)) {
+            clearTimeout(timer);
+            resolve(value);
+          }
+        }, fail);
+      } catch (error) {
+        fail(error as Error);
+      }
+    });
+  }
+
+  delay(milliseconds: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const finish = (): void => {
+        this.waits.delete(finish);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer: number = setTimeout(finish, milliseconds);
+      this.waits.add(finish);
+    });
+  }
+
+  cancelAll(): void {
+    this.connected = false;
+    this.connectResolver = null;
+    this.mtuResolver = null;
+    this.waits.forEach((cancel: () => void) => cancel());
+  }
+}
 
 /**
  * HarmonyOS 真实 BLE 传输（@kit.ConnectivityKit）。
@@ -75,21 +135,11 @@ const CONNECT_TIMEOUT_MS: number = 12000;
  * 无过滤器时必须传 null。
  */
 export class HarmonyBleTransport implements BleTransport {
-  private device: ble.GattClientDevice | null = null;
-  private writeChar: ble.BLECharacteristic | null = null;
-  private notifyChar: ble.BLECharacteristic | null = null;
+  private session: GattSession | null = null;
   private scanListener: ScanListener | null = null;
   private bytesListener: BytesListener | null = null;
   private connectionListener: ConnectionListener | null = null;
   private deviceFindCallback: ((results: Array<ble.ScanResult>) => void) | null = null;
-  private connectionCallback: ((state: ble.BLEConnectionChangeState) => void) | null = null;
-  private changeCallback: ((characteristic: ble.BLECharacteristic) => void) | null = null;
-  private mtuCallback: ((mtu: number) => void) | null = null;
-  private connectResolver: ((connected: boolean) => void) | null = null;
-  private connectTimerId: number = -1;
-  private mtuResolver: ((mtu: number) => void) | null = null;
-  private currentMtu: number = BleConstants.DEFAULT_MTU;
-  private connected: boolean = false;
   private foundCount: number = 0;
 
   isAvailable(): boolean {
@@ -204,108 +254,108 @@ export class HarmonyBleTransport implements BleTransport {
   }
 
   async connect(deviceId: string): Promise<number> {
-    await this.disconnect();
+    this.closeSession();
     if (!isBluetoothAddress(deviceId)) {
       // 非蓝牙地址直接判为链路失败，不要把 401 当成“服务缺失”。
       BleLog.warn('connect rejected: not a bluetooth address: ' + deviceId);
       return ConnectFailure.LINK_FAILED;
     }
+    let session: GattSession;
     try {
-      const device: ble.GattClientDevice = ble.createGattClientDevice(deviceId);
-      this.device = device;
-      this.connectionCallback = (state: ble.BLEConnectionChangeState): void => {
+      session = new GattSession(ble.createGattClientDevice(deviceId));
+    } catch (error) {
+      return ConnectFailure.LINK_FAILED;
+    }
+    this.session = session;
+    const device: ble.GattClientDevice = session.device;
+    try {
+      session.connectionCallback = (state: ble.BLEConnectionChangeState): void => {
+        if (this.session !== session) {
+          return;
+        }
         // STATE_CONNECTING / STATE_DISCONNECTING 只是过程态：当成结果会让刚发起的连接被立刻取消。
         const profileState: number = state.state;
         BleLog.info('connection state change: ' + profileState);
         if (profileState === constant.ProfileConnectionState.STATE_CONNECTED) {
-          this.connected = true;
-          this.resolveConnect(true);
+          if (session.connected || session.connectResolver === null) {
+            return;
+          }
+          session.connected = true;
+          session.connectResolver();
+          session.connectResolver = null;
           const listener: ConnectionListener | null = this.connectionListener;
           if (listener !== null) {
             listener(true, profileState);
           }
         } else if (profileState === constant.ProfileConnectionState.STATE_DISCONNECTED) {
-          this.connected = false;
-          this.resolveConnect(false);
+          this.closeSession();
           const listener: ConnectionListener | null = this.connectionListener;
           if (listener !== null) {
             listener(false, profileState);
           }
         }
       };
-      device.on('BLEConnectionStateChange', this.connectionCallback);
-      this.changeCallback = (characteristic: ble.BLECharacteristic): void => {
+      session.changeCallback = (characteristic: ble.BLECharacteristic): void => {
         const listener: BytesListener | null = this.bytesListener;
-        if (listener === null) {
-          return;
-        }
-        if (this.notifyChar !== null &&
-          !uuidMatches(characteristic.characteristicUuid, shortOf(this.notifyChar.characteristicUuid))) {
+        if (this.session !== session || !session.connected || listener === null ||
+          !uuidMatches(characteristic.characteristicUuid, 'fff1')) {
           return;
         }
         const received: number[] = toBytes(characteristic.characteristicValue);
         BleLog.info('rx< ' + toHexText(received));
         listener(received);
       };
-      device.on('BLECharacteristicChange', this.changeCallback);
-      this.mtuCallback = (mtu: number): void => {
-        this.currentMtu = mtu;
-        BleLog.info('mtu changed: ' + mtu);
-        const resolver: ((mtu: number) => void) | null = this.mtuResolver;
-        if (resolver !== null) {
-          this.mtuResolver = null;
-          resolver(mtu);
+      session.mtuCallback = (mtu: number): void => {
+        if (this.session !== session || !session.connected) {
+          return;
+        }
+        session.mtu = mtu;
+        if (session.mtuResolver !== null) {
+          session.mtuResolver();
+          session.mtuResolver = null;
         }
       };
-      device.on('BLEMtuChange', this.mtuCallback);
-
-      const reached: boolean = await new Promise<boolean>((resolve: (value: boolean) => void) => {
-        this.connectResolver = resolve;
-        this.connectTimerId = setTimeout(() => {
-          BleLog.warn('connect wait timeout after ' + CONNECT_TIMEOUT_MS + 'ms');
-          this.resolveConnect(false);
-        }, CONNECT_TIMEOUT_MS);
-        BleLog.info('connecting to ' + deviceId);
-        device.connect();
-      });
-      if (!reached) {
-        BleLog.warn('connect failed: no STATE_CONNECTED');
-        await this.disconnect();
+      device.on('BLECharacteristicChange', session.changeCallback);
+      device.on('BLEMtuChange', session.mtuCallback);
+      device.on('BLEConnectionStateChange', session.connectionCallback);
+      if (this.session !== session) {
         return ConnectFailure.LINK_FAILED;
       }
-      const discovered: number = await this.discover(device);
-      if (discovered !== ConnectFailure.NONE) {
-        await this.disconnect();
-        return discovered;
+      await session.wait<void>(CONNECT_TIMEOUT_MS, (resolve) => {
+        session.connectResolver = resolve;
+        device.connect();
+      });
+      if (this.session !== session) {
+        return ConnectFailure.LINK_FAILED;
       }
-      this.connected = true;
-      return ConnectFailure.NONE;
+      const discovered: number = await this.discover(session);
+      if (this.session !== session) {
+        return ConnectFailure.LINK_FAILED;
+      }
+      if (discovered !== ConnectFailure.NONE) {
+        this.closeSession();
+      }
+      return discovered;
     } catch (error) {
-      const failure: BusinessError = error as BusinessError;
-      BleLog.warn('connect error: ' + failure.code + ' ' + failure.message);
-      await this.disconnect();
+      if (this.session === session) {
+        this.closeSession();
+        BleLog.warn('connect failed: ' + String(error));
+      }
       return ConnectFailure.LINK_FAILED;
     }
   }
 
-  private resolveConnect(connected: boolean): void {
-    const resolver: ((connected: boolean) => void) | null = this.connectResolver;
-    if (resolver === null) {
-      return;
-    }
-    this.connectResolver = null;
-    if (this.connectTimerId >= 0) {
-      clearTimeout(this.connectTimerId);
-      this.connectTimerId = -1;
-    }
-    resolver(connected);
-  }
-
   /** 服务发现 + 通知订阅 + MTU 协商；返回 ConnectFailure 码（0 = 成功）。 */
-  private async discover(device: ble.GattClientDevice): Promise<number> {
+  private async discover(session: GattSession): Promise<number> {
+    const device: ble.GattClientDevice = session.device;
     let services: Array<ble.GattService> = [];
     try {
-      services = await device.getServices();
+      services = await session.wait<ble.GattService[]>(CONNECT_TIMEOUT_MS, (resolve, reject) => {
+        device.getServices().then(resolve, reject);
+      });
+      if (this.session !== session) {
+        return ConnectFailure.LINK_FAILED;
+      }
     } catch (error) {
       BleLog.warn('service discovery failed: ' + JSON.stringify(error));
       return ConnectFailure.SERVICES_UNAVAILABLE;
@@ -337,55 +387,49 @@ export class HarmonyBleTransport implements BleTransport {
       BleLog.warn('fff0/fff1/fff2 not found (write=' + (writeChar !== null) + ' notify=' + (notifyChar !== null) + ')');
       return ConnectFailure.SERVICES_UNAVAILABLE;
     }
-    this.writeChar = writeChar;
-    this.notifyChar = notifyChar;
-    await this.negotiateMtu(device);
+    await this.negotiateMtu(session);
+    const target: ble.BLECharacteristic = HarmonyBleTransport.notifyTarget(notifyChar);
     // 订阅必须带上 CCCD 描述符；真机上若与 MTU 协商撞车会超时（2900099），失败重试一次。
-    let subscribed: boolean = false;
-    for (let attempt = 1; attempt <= 2 && !subscribed; attempt++) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      if (this.session !== session) {
+        return ConnectFailure.LINK_FAILED;
+      }
       try {
-        await device.setCharacteristicChangeNotification(HarmonyBleTransport.notifyTarget(notifyChar), true);
-        subscribed = true;
-        BleLog.info('notify enabled on ' + notifyChar.characteristicUuid + ' (attempt ' + attempt + ')');
+        await session.wait<void>(CONNECT_TIMEOUT_MS, (resolve, reject) => {
+          device.setCharacteristicChangeNotification(target, true).then(resolve, reject);
+        });
+        if (this.session !== session) {
+          return ConnectFailure.LINK_FAILED;
+        }
+        session.writeChar = writeChar;
+        return ConnectFailure.NONE;
       } catch (error) {
-        BleLog.warn('notify subscribe attempt ' + attempt + ' failed: ' + JSON.stringify(error));
-        await HarmonyBleTransport.sleep(300);
+        if (this.session !== session) {
+          return ConnectFailure.LINK_FAILED;
+        }
+        BleLog.warn('notify subscribe attempt ' + attempt + ' failed: ' + String(error));
+        if (attempt === 1) {
+          await session.delay(300);
+        }
       }
     }
-    if (!subscribed) {
-      return ConnectFailure.NOTIFY_FAILED;
-    }
-    return ConnectFailure.NONE;
-  }
-
-  private static sleep(milliseconds: number): Promise<void> {
-    return new Promise<void>((resolve: () => void) => {
-      setTimeout(() => {
-        resolve();
-      }, milliseconds);
-    });
+    return ConnectFailure.NOTIFY_FAILED;
   }
 
   /** MTU 协商：等 BLEMtuChange 回调（最多 2 s），避免和 CCCD 写在 ATT 层互相打断。 */
-  private async negotiateMtu(device: ble.GattClientDevice): Promise<void> {
-    const changed: Promise<number> = new Promise<number>((resolve: (value: number) => void) => {
-      this.mtuResolver = resolve;
-    });
+  private async negotiateMtu(session: GattSession): Promise<void> {
     try {
-      device.setBLEMtuSize(BleConstants.REQUEST_MTU);
+      await session.wait<void>(2000, (resolve) => {
+        session.mtuResolver = resolve;
+        session.device.setBLEMtuSize(BleConstants.REQUEST_MTU);
+      });
     } catch (error) {
-      BleLog.warn('mtu request failed: ' + JSON.stringify(error));
-      this.mtuResolver = null;
-      return;
+      if (this.session === session) {
+        BleLog.warn('mtu negotiation failed: ' + String(error));
+      }
+    } finally {
+      session.mtuResolver = null;
     }
-    const timeout: Promise<number> = new Promise<number>((resolve: (value: number) => void) => {
-      setTimeout(() => {
-        resolve(BleConstants.DEFAULT_MTU);
-      }, 2000);
-    });
-    const mtu: number = await Promise.race([changed, timeout]);
-    this.mtuResolver = null;
-    BleLog.info('mtu settle: ' + mtu);
   }
 
   /** 通知订阅用的特征：把 CCCD 描述符（0x2902 = 0x0001 notify）显式填进去。 */
@@ -413,51 +457,57 @@ export class HarmonyBleTransport implements BleTransport {
   }
 
   async disconnect(): Promise<void> {
-    const device: ble.GattClientDevice | null = this.device;
-    this.device = null;
-    this.writeChar = null;
-    this.notifyChar = null;
-    this.connected = false;
-    this.connectResolver = null;
-    this.mtuResolver = null;
-    if (this.connectTimerId >= 0) {
-      clearTimeout(this.connectTimerId);
-      this.connectTimerId = -1;
-    }
-    this.currentMtu = BleConstants.DEFAULT_MTU;
-    if (device === null) {
+    this.closeSession();
+  }
+
+  /** 使当前连接立即失效，再结算所有等待项并尽力释放原生 GATT client。 */
+  private closeSession(): void {
+    const session: GattSession | null = this.session;
+    if (session === null) {
       return;
     }
+    this.session = null;
+    session.cancelAll();
+    const device: ble.GattClientDevice = session.device;
     try {
-      const connectionCallback = this.connectionCallback;
-      if (connectionCallback !== null) {
-        device.off('BLEConnectionStateChange', connectionCallback);
+      if (session.connectionCallback !== null) {
+        device.off('BLEConnectionStateChange', session.connectionCallback);
       }
-      const changeCallback = this.changeCallback;
-      if (changeCallback !== null) {
-        device.off('BLECharacteristicChange', changeCallback);
-      }
-      const mtuCallback = this.mtuCallback;
-      if (mtuCallback !== null) {
-        device.off('BLEMtuChange', mtuCallback);
-      }
-      device.disconnect();
-      device.close();
-      BleLog.info('disconnected');
     } catch (error) {
-      // 断开失败不阻塞界面。
+      // 继续清理其他回调和 client。
     }
-    this.connectionCallback = null;
-    this.changeCallback = null;
-    this.mtuCallback = null;
+    try {
+      if (session.changeCallback !== null) {
+        device.off('BLECharacteristicChange', session.changeCallback);
+      }
+    } catch (error) {
+      // 继续清理。
+    }
+    try {
+      if (session.mtuCallback !== null) {
+        device.off('BLEMtuChange', session.mtuCallback);
+      }
+    } catch (error) {
+      // 继续关闭 client。
+    }
+    try {
+      device.disconnect();
+    } catch (error) {
+      // GATT 已断开时系统可能拒绝重复断开。
+    }
+    try {
+      device.close();
+    } catch (error) {
+      // 关闭失败不阻塞上层断连结算。
+    }
   }
 
   async write(bytes: number[]): Promise<boolean> {
-    const device: ble.GattClientDevice | null = this.device;
-    const target: ble.BLECharacteristic | null = this.writeChar;
-    if (device === null || target === null || !this.connected) {
+    const session: GattSession | null = this.session;
+    if (session === null || session.writeChar === null || !session.connected) {
       return false;
     }
+    const target: ble.BLECharacteristic = session.writeChar;
     const buffer: ArrayBuffer = new Uint8Array(bytes).buffer;
     const characteristic: ble.BLECharacteristic = {
       serviceUuid: target.serviceUuid,
@@ -465,20 +515,24 @@ export class HarmonyBleTransport implements BleTransport {
       characteristicValue: buffer,
       descriptors: []
     };
-    // 优先无响应写（协议证据是 withoutResponse，且 FFF2 属性只声明 writeNoResponse）；
-    // 失败再退到带响应写。
-    const types: ble.GattWriteType[] = [ble.GattWriteType.WRITE_NO_RESPONSE, ble.GattWriteType.WRITE];
-    for (let index = 0; index < types.length; index++) {
-      try {
-        await device.writeCharacteristicValue(characteristic, types[index]);
-        BleLog.info('tx> (' + (types[index] === ble.GattWriteType.WRITE ? 'ack' : 'noack') + ') ' + toHexText(bytes));
-        return true;
-      } catch (error) {
-        const failure: BusinessError = error as BusinessError;
-        BleLog.warn('write failed (type=' + types[index] + '): ' + failure.code + ' ' + failure.message);
+    const props: ble.GattProperties | undefined = target.properties;
+    const writeType: ble.GattWriteType = props !== undefined && props.writeNoResponse !== true && props.write === true
+      ? ble.GattWriteType.WRITE : ble.GattWriteType.WRITE_NO_RESPONSE;
+    try {
+      await session.wait<void>(WRITE_TIMEOUT_MS, (resolve, reject) => {
+        session.device.writeCharacteristicValue(characteristic, writeType).then(resolve, reject);
+      });
+      if (this.session !== session || !session.connected) {
+        return false;
       }
+      BleLog.info('tx> (' + (writeType === ble.GattWriteType.WRITE ? 'ack' : 'noack') + ') ' + toHexText(bytes));
+      return true;
+    } catch (error) {
+      if (this.session === session) {
+        BleLog.warn('write failed: ' + String(error));
+      }
+      return false;
     }
-    return false;
   }
 
   onNotification(listener: BytesListener): void {
@@ -490,6 +544,8 @@ export class HarmonyBleTransport implements BleTransport {
   }
 
   payloadSize(): number {
-    return Math.max(BleConstants.ATT_HEADER + 1, this.currentMtu - BleConstants.ATT_HEADER);
+    const session: GattSession | null = this.session;
+    const mtu: number = session === null ? BleConstants.DEFAULT_MTU : session.mtu;
+    return Math.max(BleConstants.ATT_HEADER + 1, mtu - BleConstants.ATT_HEADER);
   }
 }
