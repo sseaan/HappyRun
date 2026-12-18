@@ -473,6 +473,62 @@
       "value": "设备已连接且空闲时，到点自动开始所选模式。"
     },
     {
+      "name": "appointmentStatusEditing",
+      "value": "待确认"
+    },
+    {
+      "name": "appointmentStatusExecuted",
+      "value": "已执行"
+    },
+    {
+      "name": "appointmentStatusExpired",
+      "value": "已过期"
+    },
+    {
+      "name": "appointmentStatusFailed",
+      "value": "预约失败"
+    },
+    {
+      "name": "appointmentEditingHint",
+      "value": "修改尚未生效，点击「确认预约」后才会创建预约任务。"
+    },
+    {
+      "name": "appointmentScheduledHint",
+      "value": "仅在原设备在线且空闲时到点触发一次；断连或换设备即取消。"
+    },
+    {
+      "name": "appointmentExecutedHint",
+      "value": "预约任务已执行，本次预约已结束。"
+    },
+    {
+      "name": "appointmentExpiredHint",
+      "value": "已错过预约时间，不会补发；请重新预约。"
+    },
+    {
+      "name": "appointmentFailedHint",
+      "value": "设备未连接、忙碌或存在故障，预约未生效；请处理后重试。"
+    },
+    {
+      "name": "appointmentConfirm",
+      "value": "确认预约"
+    },
+    {
+      "name": "appointmentEdit",
+      "value": "修改预约"
+    },
+    {
+      "name": "appointmentRetry",
+      "value": "重新预约"
+    },
+    {
+      "name": "appointmentConfirmed",
+      "value": "预约已生效"
+    },
+    {
+      "name": "appointmentConfirmFailed",
+      "value": "预约失败，请检查设备状态"
+    },
+    {
       "name": "firmwareVersion",
       "value": "固件版本"
     },
