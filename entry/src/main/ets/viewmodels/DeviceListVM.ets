@@ -2,7 +2,6 @@ import { DeviceListPhase, PendingAction } from '../domain/device-state';
 import { DeviceInfo } from '../domain/device-info';
 import { DeviceService } from '../services/device-service';
 import { StorageService } from '../services/storage';
-import { BleLog } from '../services/ble/ble-log';
 import { DeviceKeys } from './DeviceKeys';
 import { ControlVM } from './ControlVM';
 
@@ -16,6 +15,10 @@ import { ControlVM } from './ControlVM';
  * - 连接态只存在内存，进程重启后回到“未扫描 + 未连接”。
  */
 export class DeviceListVM {
+  private static selectedDevice: DeviceInfo | null = null;
+  /** 上次成功连接的设备 ID：独立于 CONNECTED_ID，意外断连清空连接态后仍可用于重连。 */
+  private static lastConnectedDeviceId: string = '';
+
   /** 应用启动时写入默认值；已在运行中则不覆盖。 */
   static init(): void {
     if (AppStorage.get<number>(DeviceKeys.PHASE) === undefined) {
@@ -44,12 +47,6 @@ export class DeviceListVM {
     }
     if (AppStorage.get<string>(DeviceKeys.CONNECTED_ID) === undefined) {
       AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
-    }
-    if (AppStorage.get<string>(DeviceKeys.TARGET_ID) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.TARGET_ID, '');
-    }
-    if (AppStorage.get<string>(DeviceKeys.TARGET_NAME) === undefined) {
-      AppStorage.setOrCreate(DeviceKeys.TARGET_NAME, '');
     }
   }
 
@@ -170,70 +167,57 @@ export class DeviceListVM {
     }
   }
 
-  /** 连接目标（列表卡片点连接时设置；重连沿用上次设备）。 */
+  /** 当前连接选择保存在 DeviceInfo 对象，不用展示名或临时 AppStorage 字段推导身份。 */
   static setTarget(device: DeviceInfo): void {
-    AppStorage.setOrCreate(DeviceKeys.TARGET_ID, device.id);
-    AppStorage.setOrCreate(DeviceKeys.TARGET_NAME, device.name);
-    AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
+    DeviceListVM.selectedDevice = device;
+    if (!DeviceListVM.isConnected()) {
+      AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
+    }
   }
 
+  static selectedTarget(): DeviceInfo | null {
+    return DeviceListVM.selectedDevice;
+  }
+
+  /** 重连仅允许沿用上次成功设备的独立 ID；不按同名候选替代，身份缺失时要求重新选择。 */
   static prepareReconnect(): void {
-    const connectedId: string | undefined = AppStorage.get<string>(DeviceKeys.CONNECTED_ID);
+    const lastId: string = DeviceListVM.lastConnectedDeviceId.length > 0
+      ? DeviceListVM.lastConnectedDeviceId : DeviceListVM.connectedId();
     const list: DeviceInfo[] = DeviceListVM.devices();
-    if (connectedId !== undefined && connectedId.length > 0) {
-      for (let index = 0; index < list.length; index++) {
-        if (list[index].id === connectedId) {
-          DeviceListVM.setTarget(list[index]);
-          return;
-        }
-      }
-    }
-    if (list.length > 0) {
-      DeviceListVM.setTarget(list[0]);
-    }
-  }
-
-  /** 设备地址轮换后，把列表里那条设备的 ID 换成新 ID（名字不变）。 */
-  static replaceDeviceId(oldId: string, newId: string): void {
-    if (oldId === newId) {
+    DeviceListVM.selectedDevice = null;
+    if (lastId.length === 0) {
       return;
     }
-    const list: DeviceInfo[] = DeviceListVM.devices();
-    let changed: boolean = false;
     for (let index = 0; index < list.length; index++) {
-      if (list[index].id === oldId) {
-        list[index] = new DeviceInfo(newId, list[index].name, list[index].battery);
-        changed = true;
+      if (list[index].id === lastId) {
+        DeviceListVM.setTarget(list[index]);
+        return;
       }
     }
-    if (!changed) {
-      return;
-    }
-    DeviceListVM.saveDevices(list);
-    StorageService.saveLastDevice(newId, DeviceListVM.targetName()).catch(() => {
-    });
-    AppStorage.setOrCreate(DeviceKeys.TARGET_ID, newId);
-    BleLog.info('device address refreshed: ' + oldId + ' -> ' + newId);
   }
 
-  static targetId(): string {
-    const value: string | undefined = AppStorage.get<string>(DeviceKeys.TARGET_ID);
-    return value === undefined ? '' : value;
-  }
-
-  static targetName(): string {
-    const value: string | undefined = AppStorage.get<string>(DeviceKeys.TARGET_NAME);
-    return value === undefined ? '' : value;
-  }
 
   static connectedId(): string {
     const value: string | undefined = AppStorage.get<string>(DeviceKeys.CONNECTED_ID);
     return value === undefined ? '' : value;
   }
 
-  static markConnected(): void {
-    AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, DeviceListVM.targetId());
-    AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, DeviceListVM.targetName());
+  static markConnected(device: DeviceInfo): void {
+    DeviceListVM.lastConnectedDeviceId = device.id;
+    DeviceListVM.selectedDevice = device;
+    AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, device.id);
+    AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
+  }
+
+  /** 清除当前连接态与设备专属缓存；保留 PENDING 与 selectedDevice，供连接失败后重试。 */
+  static clearConnection(): void {
+    AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
+    AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
+    AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, '');
+    AppStorage.setOrCreate(DeviceKeys.FIRMWARE, '');
+    AppStorage.setOrCreate(DeviceKeys.MODEL, '');
+    AppStorage.setOrCreate(DeviceKeys.BATTERY, 0);
+    ControlVM.enterStandby();
   }
 
   /** 搜索页的一次性扫描：只返回结果，不改列表状态。 */
@@ -259,8 +243,6 @@ export class DeviceListVM {
       DeviceListVM.saveDevices(list);
     }
     AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.FOUND);
-    StorageService.saveLastDevice(device.id, device.name).catch(() => {
-    });
   }
 
   /**
@@ -281,12 +263,27 @@ export class DeviceListVM {
     if (!removed) {
       return false;
     }
-    if (DeviceListVM.isConnected() && DeviceListVM.connectedId() === deviceId) {
-      await DeviceListVM.disconnect();
+    if (DeviceListVM.connectedId() === deviceId) {
+      if (DeviceListVM.isConnected()) {
+        const ok: boolean = await DeviceListVM.disconnect();
+        if (!ok && DeviceListVM.isConnected()) {
+          return false;
+        }
+      } else {
+        DeviceListVM.clearConnection();
+      }
+    }
+    if (DeviceListVM.lastConnectedDeviceId === deviceId) {
+      DeviceListVM.lastConnectedDeviceId = '';
+    }
+    if (DeviceListVM.selectedDevice !== null && DeviceListVM.selectedDevice.id === deviceId) {
+      DeviceListVM.selectedDevice = null;
     }
     DeviceListVM.saveDevices(next);
     if (next.length === 0) {
       AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.IDLE);
+    }
+    if (!DeviceListVM.isConnected() && DeviceListVM.selectedDevice === null) {
       AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, '');
     }
     return true;
@@ -301,10 +298,7 @@ export class DeviceListVM {
     try {
       const ok: boolean = await DeviceService.disconnect();
       if (ok) {
-        AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
-        AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
-        // 断开后回到待机状态（规格 6.6）。
-        ControlVM.enterStandby();
+        DeviceListVM.clearConnection();
       }
       return ok;
     } catch (error) {
@@ -316,6 +310,7 @@ export class DeviceListVM {
 
   /** 回到“未扫描”状态（供 M6 清除本地设置复用）。 */
   static reset(): void {
+    ControlVM.enterStandby();
     AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.IDLE);
     AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
     AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
@@ -326,5 +321,9 @@ export class DeviceListVM {
     AppStorage.setOrCreate(DeviceKeys.CONNECTED_ID, '');
     AppStorage.setOrCreate(DeviceKeys.TARGET_ID, '');
     AppStorage.setOrCreate(DeviceKeys.TARGET_NAME, '');
+    AppStorage.setOrCreate(DeviceKeys.FIRMWARE, '');
+    AppStorage.setOrCreate(DeviceKeys.MODEL, '');
+    DeviceListVM.selectedDevice = null;
+    DeviceListVM.lastConnectedDeviceId = '';
   }
 }

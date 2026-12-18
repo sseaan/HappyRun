@@ -1,5 +1,6 @@
-import { PcmDeviceInfo, PcmTempSetting } from '../services/ble/pcm-commands';
+import { PcmDeviceInfo, PcmTempSetting, PcmWorkParams } from '../services/ble/pcm-commands';
 import { DeviceParamsVM } from './DeviceParamsVM';
+import { DeviceParams, defaultDeviceParams } from '../domain/device-params';
 import { ConnectFailure, ConnectStage, PendingAction } from '../domain/device-state';
 import { DeviceService } from '../services/device-service';
 import { DeviceKeys } from './DeviceKeys';
@@ -19,6 +20,8 @@ export class ConnectKeys {
  * 状态只写 AppStorage，页面用 @StorageProp 订阅；失败原因供页面映射文案。
  */
 export class ConnectVM {
+  private static attempt: number = 0;
+
   static init(): void {
     if (AppStorage.get<number>(ConnectKeys.STAGE) === undefined) {
       AppStorage.setOrCreate(ConnectKeys.STAGE, ConnectStage.IDLE);
@@ -43,53 +46,87 @@ export class ConnectVM {
    * 返回 true 表示可以进入控制页；false 时页面保持失败态，可重试。
    */
   static async start(): Promise<boolean> {
+    if (DeviceListVM.pending() !== PendingAction.NONE) {
+      return false;
+    }
+    const device = DeviceListVM.selectedTarget();
+    if (device === null || device.id.length === 0) {
+      ConnectVM.failWith(ConnectFailure.NOT_FOUND);
+      return false;
+    }
+    const attempt: number = ++ConnectVM.attempt;
     AppStorage.setOrCreate(ConnectKeys.FAILURE, ConnectFailure.NONE);
     AppStorage.setOrCreate(ConnectKeys.STAGE, ConnectStage.CONNECTING);
+    AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.CONNECTING);
 
     try {
-      AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.CONNECTING);
-      const targetId: string = DeviceListVM.targetId();
-      let failure: number | null = await DeviceService.connect(targetId);
-      if (failure === ConnectFailure.LINK_FAILED) {
-        // 虚拟 MAC 轮换后旧地址会连不上：按名字重扫一次，换新地址再试。
-        const refreshed: string = await DeviceService.resolveAddressByName(DeviceListVM.targetName());
-        if (refreshed.length > 0 && refreshed !== targetId) {
-          DeviceListVM.replaceDeviceId(targetId, refreshed);
-          failure = await DeviceService.connect(refreshed);
-        }
-      }
-      if (failure !== null) {
-        ConnectVM.failWith(failure);
+      // A→B 必须先终止 A 的 GATT 会话，并移除 UI 的旧身份与运行态。
+      await DeviceService.disconnect();
+      if (attempt !== ConnectVM.attempt) {
         return false;
       }
-      AppStorage.setOrCreate(ConnectKeys.STAGE, ConnectStage.INITIALIZING);
-      // 刚连上时把设备侧设置读回来：预设温度 + 设备信息（固件/型号）。
-      const setting: PcmTempSetting | null = await DeviceService.readTempSetting();
-      if (setting !== null && setting.presetF > 0) {
-        DeviceParamsVM.setPresetTemperatureF(setting.presetF);
+      DeviceListVM.clearConnection();
+      const failure: number | null = await DeviceService.connect(device.id);
+      if (attempt !== ConnectVM.attempt) {
+        return false;
       }
-      const info: PcmDeviceInfo | null = DeviceService.deviceInfo();
+      if (failure !== null) {
+        return await ConnectVM.failAndClose(failure, attempt);
+      }
+
+      AppStorage.setOrCreate(ConnectKeys.STAGE, ConnectStage.INITIALIZING);
+      const link = DeviceService.link();
+      const session: number = link.sessionId();
+      if (!link.isConnected() || !link.hasFreshState()) {
+        return await ConnectVM.failAndClose(ConnectFailure.INIT_FAILED, attempt);
+      }
+
+      const defaults: DeviceParams = defaultDeviceParams();
+      const setting: PcmTempSetting | null = link.tempSetting;
+      const work: PcmWorkParams | null = link.workParams;
+      // 设备回读缺失时回退默认参数，不能沿用上一台设备（A）的设置；单位始终沿用用户选择。
+      const params: DeviceParams = new DeviceParams(
+        setting !== null && setting.presetF > 0 ? setting.presetF : defaults.presetTemperatureF,
+        work !== null ? work.preSoakSeconds : defaults.preSoakSeconds,
+        work !== null ? work.standstillSeconds : defaults.standstillSeconds,
+        work !== null ? work.extractionSeconds : defaults.extractionSeconds,
+        work !== null ? work.flow : defaults.flow,
+        DeviceParamsVM.unit()
+      );
+      DeviceParamsVM.apply(params);
+
+      const info: PcmDeviceInfo | null = link.deviceInfo();
       if (info !== null) {
         AppStorage.setOrCreate(DeviceKeys.FIRMWARE, info.firmware);
         AppStorage.setOrCreate(DeviceKeys.MODEL, info.model.length > 0 ? info.model : info.hardware);
       }
+      const snapshot = link.latestSnapshot();
+      if (snapshot === null || !link.hasFreshState() || link.sessionId() !== session || attempt !== ConnectVM.attempt) {
+        return await ConnectVM.failAndClose(ConnectFailure.INIT_FAILED, attempt);
+      }
 
       AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, true);
       AppStorage.setOrCreate(DeviceKeys.CONNECTED, true);
-      DeviceListVM.markConnected();
-      // 重连后保持待机，不自动续跑（规格 6.6）。
-      ControlVM.enterStandby();
-      // 真实设备：把链路快照接到控制页，并处理意外断连。
+      DeviceListVM.markConnected(device);
+      // 监听先注册，并在内部立即应用这份新鲜快照；不再覆盖真实设备状态为待机。
       ControlVM.attachRealDevice();
-      // 记录上次设备，重启后保留（规格 6.7）。
-      await StorageService.saveLastDevice(DeviceListVM.targetId(), DeviceListVM.targetName());
+      StorageService.saveLastDevice(device.id, device.name).catch(() => {
+      });
       AppStorage.setOrCreate(DeviceKeys.PENDING, PendingAction.NONE);
       AppStorage.setOrCreate(ConnectKeys.STAGE, ConnectStage.IDLE);
       return true;
     } catch (error) {
-      ConnectVM.failWith(ConnectFailure.GENERIC);
-      return false;
+      return await ConnectVM.failAndClose(ConnectFailure.GENERIC, attempt);
     }
+  }
+
+  private static async failAndClose(failure: number, attempt: number): Promise<boolean> {
+    if (attempt === ConnectVM.attempt) {
+      await DeviceService.disconnect();
+      DeviceListVM.clearConnection();
+      ConnectVM.failWith(failure);
+    }
+    return false;
   }
 
   private static failWith(failure: number): void {

@@ -27,9 +27,6 @@ export enum ScanStatus {
 }
 
 const BLE_PERMISSION: Permissions = 'ohos.permission.ACCESS_BLUETOOTH';
-/** 重扫刷新地址的窗口（比正常搜索短，连接失败后用来快速恢复）。 */
-const RESOLVE_WINDOW_MS: number = 5000;
-
 /**
  * 设备接入层（真实 BLE 唯一入口）。
  *
@@ -226,47 +223,6 @@ export class DeviceService {
       }
       return ConnectFailure.GENERIC;
     }
-  }
-
-  /**
-   * 按展示名重新解析设备地址。
-   *
-   * HarmonyOS 的 `ScanResult.deviceId` 是虚拟 MAC（底层再做真实地址映射），
-   * 会随广播/配对状态轮换；保存过的 ID 过期后连接必然失败。
-   * 这里做一次短扫描，用名字（如 `PCM03_405A`）换回当前地址。
-   */
-  static async resolveAddressByName(name: string): Promise<string> {
-    if (name.length === 0) {
-      return '';
-    }
-    const granted: boolean = await DeviceService.ensurePermission();
-    if (!granted) {
-      return '';
-    }
-    const target: PcmLink = DeviceService.link();
-    const found: string[] = [];
-    const seen: string[] = [];
-    const started: boolean = await target.scan((device: BleScanDevice) => {
-      if (seen.indexOf(device.id) >= 0) {
-        return;
-      }
-      seen.push(device.id);
-      const match: number = matchScanDevice(device);
-      if (match === ScanMatch.NONE) {
-        return;
-      }
-      if (displayNameOf(device, match) === name) {
-        found.push(device.id);
-      }
-    });
-    if (!started) {
-      return '';
-    }
-    await DeviceService.delay(RESOLVE_WINDOW_MS);
-    target.stopScan();
-    const resolved: string = found.length > 0 ? found[0] : '';
-    BleLog.info('resolveAddressByName("' + name + '") -> "' + resolved + '"');
-    return resolved;
   }
 
   static async disconnect(): Promise<boolean> {
