@@ -318,7 +318,7 @@
     },
     {
       "name": "clearLocalSettingsDetail",
-      "value": "将清空温度单位、工作参数与上次设备选择，并断开当前设备。"
+      "value": "将清空已添加设备、预约、杯数历史、温度单位、工作参数与上次设备选择，并断开当前设备；不影响豆仓与咖啡记录。"
     },
     {
       "name": "clearedLocalSettings",

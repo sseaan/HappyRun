@@ -1,4 +1,10 @@
-import { DeviceParams, ParamLimits, TemperatureUnit, defaultDeviceParams } from '../domain/device-params';
+import {
+  DeviceParams,
+  ParamLimits,
+  TemperatureUnit,
+  defaultDeviceParams,
+  normalizeDeviceParams
+} from '../domain/device-params';
 import { AppConfig } from '../domain/app-config';
 
 export class ParamKeys {
@@ -13,22 +19,21 @@ export class ParamKeys {
 /**
  * 工作参数状态（M3 先提供读取与温度写入，M5 补齐编辑/持久化）。
  * 温度按华氏存模型值，显示换算走 domain/device-params。
+ * 旧持久化数据仅在 init/apply 时统一经 normalizeDeviceParams 归一化；
+ * 新草稿与设备回读仍由 SettingVM 按原值校验。
  */
 export class DeviceParamsVM {
   static init(): void {
     const defaults: DeviceParams = defaultDeviceParams();
-    DeviceParamsVM.ensure(ParamKeys.PRESET_TEMP_F, defaults.presetTemperatureF);
-    DeviceParamsVM.ensure(ParamKeys.PRE_SOAK, defaults.preSoakSeconds);
-    DeviceParamsVM.ensure(ParamKeys.STANDSTILL, defaults.standstillSeconds);
-    DeviceParamsVM.ensure(ParamKeys.EXTRACTION, defaults.extractionSeconds);
-    DeviceParamsVM.ensure(ParamKeys.FLOW, defaults.flow);
-    DeviceParamsVM.ensure(ParamKeys.UNIT, defaults.unit);
-  }
-
-  private static ensure(key: string, value: number): void {
-    if (AppStorage.get<number>(key) === undefined) {
-      AppStorage.setOrCreate(key, value);
-    }
+    const stored: DeviceParams = new DeviceParams(
+      DeviceParamsVM.number(ParamKeys.PRESET_TEMP_F, defaults.presetTemperatureF),
+      DeviceParamsVM.number(ParamKeys.PRE_SOAK, defaults.preSoakSeconds),
+      DeviceParamsVM.number(ParamKeys.STANDSTILL, defaults.standstillSeconds),
+      DeviceParamsVM.number(ParamKeys.EXTRACTION, defaults.extractionSeconds),
+      DeviceParamsVM.number(ParamKeys.FLOW, defaults.flow),
+      DeviceParamsVM.number(ParamKeys.UNIT, defaults.unit)
+    );
+    DeviceParamsVM.apply(stored);
   }
 
   static presetTemperatureF(): number {
@@ -82,14 +87,15 @@ export class DeviceParamsVM {
     AppStorage.setOrCreate(ParamKeys.PRESET_TEMP_F, fahrenheit);
   }
 
-  /** 保存时一次性写回全部参数（含单位）。 */
+  /** 保存时一次性写回全部参数（含单位）；旧值/非法值按领域规则归一化。 */
   static apply(params: DeviceParams): void {
-    AppStorage.setOrCreate(ParamKeys.PRESET_TEMP_F, params.presetTemperatureF);
-    AppStorage.setOrCreate(ParamKeys.PRE_SOAK, params.preSoakSeconds);
-    AppStorage.setOrCreate(ParamKeys.STANDSTILL, params.standstillSeconds);
-    AppStorage.setOrCreate(ParamKeys.EXTRACTION, params.extractionSeconds);
-    AppStorage.setOrCreate(ParamKeys.FLOW, params.flow);
-    AppStorage.setOrCreate(ParamKeys.UNIT, params.unit);
+    const normalized: DeviceParams = normalizeDeviceParams(params);
+    AppStorage.setOrCreate(ParamKeys.PRESET_TEMP_F, normalized.presetTemperatureF);
+    AppStorage.setOrCreate(ParamKeys.PRE_SOAK, normalized.preSoakSeconds);
+    AppStorage.setOrCreate(ParamKeys.STANDSTILL, normalized.standstillSeconds);
+    AppStorage.setOrCreate(ParamKeys.EXTRACTION, normalized.extractionSeconds);
+    AppStorage.setOrCreate(ParamKeys.FLOW, normalized.flow);
+    AppStorage.setOrCreate(ParamKeys.UNIT, normalized.unit);
   }
 
   /** 恢复默认设置。 */

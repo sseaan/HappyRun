@@ -4,16 +4,16 @@ import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar, titleBarAction } from '../common/HdsTitleBar';
 import { AppConfig } from '../domain/app-config';
 import { PendingAction, isWorkingState } from '../domain/device-state';
+import { RunCommand } from '../domain/run-control';
 import {
   TemperatureUnit,
-  clampDisplayTemperature,
   displayTempMax,
   displayTempMin,
-  displayTemperature,
+  flowLevel,
+  isValidPresetTemperature,
   modelTemperature
 } from '../domain/device-params';
 import { AltitudePoint, altitudeReference } from '../domain/altitude-reference';
-import { flowLevel } from '../domain/device-params';
 import { SettingVM, SaveResult, ResetResult } from '../viewmodels/SettingVM';
 import { FloatingActionBar, ActionBarKind } from '../components/FloatingActionBar';
 
@@ -37,6 +37,7 @@ export struct SettingPage {
   @StorageProp('settingSaving') saving: boolean = false;
   @StorageProp('deviceListConnected') connected: boolean = false;
   @StorageProp('controlDeviceState') deviceState: number = 0;
+  @StorageProp('controlCommand') command: number = RunCommand.NONE;
   @StorageProp('deviceListPending') pending: number = PendingAction.NONE;
   @StorageProp('paramsUnit') unit: number = TemperatureUnit.CELSIUS;
   @StorageProp('safeAreaBottomPx') safeAreaBottomPx: number = 0;
@@ -48,7 +49,8 @@ export struct SettingPage {
   }
 
   private editable(): boolean {
-    return this.connected && !isWorkingState(this.deviceState);
+    return this.connected && !isWorkingState(this.deviceState) &&
+      this.command === RunCommand.NONE && !this.saving;
   }
 
   private toast(message: Resource): void {
@@ -67,18 +69,52 @@ export struct SettingPage {
     return values;
   }
 
+  /** 仅列出能换算回合法华氏预设值的显示档位，避免摄氏度边界产生 205℉。 */
+  private tempDisplays(): number[] {
+    const min: number = displayTempMin(this.unit);
+    const max: number = displayTempMax(this.unit);
+    const displays: number[] = [];
+    for (let display = min; display <= max; display++) {
+      if (isValidPresetTemperature(modelTemperature(display, this.unit))) {
+        displays.push(display);
+      }
+    }
+    return displays;
+  }
+
   private tempRange(): string[] {
-    return this.numberRange(displayTempMin(this.unit), displayTempMax(this.unit), 1);
+    const displays: number[] = this.tempDisplays();
+    const values: string[] = [];
+    for (let index = 0; index < displays.length; index++) {
+      values.push(displays[index].toString());
+    }
+    return values;
   }
 
   private tempIndex(): number {
-    return Math.max(0,
-      Math.round(displayTemperature(this.draftTempF, this.unit) - displayTempMin(this.unit)));
+    const displays: number[] = this.tempDisplays();
+    let bestIndex: number = 0;
+    let bestDiff: number = -1;
+    for (let index = 0; index < displays.length; index++) {
+      const diff: number = Math.abs(modelTemperature(displays[index], this.unit) - this.draftTempF);
+      if (bestDiff < 0 || diff < bestDiff) {
+        bestDiff = diff;
+        bestIndex = index;
+      }
+    }
+    return bestIndex;
   }
 
   private onTempPicked(index: number): void {
-    const display: number = clampDisplayTemperature(displayTempMin(this.unit) + index, this.unit);
-    SettingVM.setDraftTempF(modelTemperature(display, this.unit));
+    const displays: number[] = this.tempDisplays();
+    if (!Number.isInteger(index) || index < 0 || index >= displays.length) {
+      return;
+    }
+    const value: number = modelTemperature(displays[index], this.unit);
+    if (!isValidPresetTemperature(value)) {
+      return;
+    }
+    SettingVM.setDraftTempF(value);
   }
 
   private timeRange(field: number): string[] {
@@ -120,10 +156,16 @@ export struct SettingPage {
   }
 
   private timeIndex(field: number): number {
-    return Math.max(0, Math.round((this.timeValue(field) - this.timeMin(field)) / this.timeStep(field)));
+    const count: number = this.timeRange(field).length;
+    const raw: number = Math.round((this.timeValue(field) - this.timeMin(field)) / this.timeStep(field));
+    return Math.max(0, Math.min(Math.max(0, count - 1), raw));
   }
 
   private onTimePicked(field: number, index: number): void {
+    const count: number = this.timeRange(field).length;
+    if (!Number.isInteger(index) || index < 0 || index >= count) {
+      return;
+    }
     const value: number = this.timeMin(field) + index * this.timeStep(field);
     if (field === FIELD_PRE_SOAK) {
       SettingVM.setDraftPreSoak(value);
@@ -135,6 +177,9 @@ export struct SettingPage {
   }
 
   private async onSave(): Promise<void> {
+    if (this.saving) {
+      return;
+    }
     if (!this.connected) {
       this.toast($r('app.string.notConnectDeviceTip'));
       AppNav.back();
@@ -157,6 +202,9 @@ export struct SettingPage {
   }
 
   private onResetTap(): void {
+    if (this.saving) {
+      return;
+    }
     if (!this.connected) {
       this.toast($r('app.string.notConnectDeviceTip'));
       return;
@@ -192,6 +240,8 @@ export struct SettingPage {
       this.toast($r('app.string.notConnectDeviceTip'));
     } else if (result === ResetResult.WORKING) {
       this.toast($r('app.string.markingTip'));
+    } else {
+      this.toast($r('app.string.globalErrorMessage'));
     }
   }
 
@@ -430,7 +480,8 @@ export struct SettingPage {
           label: $r('app.string.saveTitle'),
           icon: $r('sys.symbol.checkmark'),
           kind: ActionBarKind.PRIMARY,
-          isEnabled: !isWorkingState(this.deviceState) && this.pending === PendingAction.NONE,
+          isEnabled: !isWorkingState(this.deviceState) && this.command === RunCommand.NONE &&
+            this.pending === PendingAction.NONE && !this.saving,
           loading: this.saving,
           onTap: () => {
             this.onSave();
