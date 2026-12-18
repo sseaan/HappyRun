@@ -19,6 +19,112 @@ const STICKER_ALPHA_THRESHOLD: number = 24;
 const STICKER_CHAMFER_ORTH: number = 5;
 const STICKER_CHAMFER_DIAG: number = 7;
 const STICKER_DIST_INF: number = 1 << 28;
+/** 沙箱文件名安全长度与同毫秒去重序列。 */
+const STICKER_OWNER_MAX_LENGTH: number = 40;
+const STICKER_NAME_MAX_LENGTH: number = 160;
+let stickerFileSerial: number = 0;
+
+class StickerTarget {
+  readonly finalPath: string;
+  readonly tempPath: string;
+
+  constructor(finalPath: string, tempPath: string) {
+    this.finalPath = finalPath;
+    this.tempPath = tempPath;
+  }
+}
+
+function isAllowedStickerPrefix(prefix: string): boolean {
+  return prefix === STICKER_PREFIX_BEAN || prefix === STICKER_PREFIX_COFFEE;
+}
+
+function sanitizeOwnerId(ownerId: string): string {
+  const safe: string = ownerId.replace(/[^A-Za-z0-9_-]/g, '_')
+    .substring(0, STICKER_OWNER_MAX_LENGTH);
+  return safe.length > 0 ? safe : 'draft';
+}
+
+function normalizeDirectory(path: string): string {
+  let result: string = path;
+  while (result.length > 1 && result.charAt(result.length - 1) === '/') {
+    result = result.substring(0, result.length - 1);
+  }
+  return result;
+}
+
+function pathExists(path: string): boolean {
+  try {
+    return fileIo.accessSync(path);
+  } catch (error) {
+    return false;
+  }
+}
+
+function allocateStickerPath(filesDir: string, prefix: string, ownerId: string,
+  cutout: boolean): StickerTarget | null {
+  if (!isAllowedStickerPrefix(prefix)) {
+    return null;
+  }
+  const root: string = normalizeDirectory(filesDir);
+  if (root.length === 0) {
+    return null;
+  }
+  const owner: string = sanitizeOwnerId(ownerId);
+  const stamp: number = Date.now();
+  const extension: string = cutout ? 'png' : 'jpg';
+  for (let attempt = 0; attempt < 64; attempt++) {
+    stickerFileSerial += 1;
+    const stem: string = cutout
+      ? `${prefix}_${owner}_cut_${stamp}_${stickerFileSerial}`
+      : `${prefix}_${owner}_${stamp}_${stickerFileSerial}`;
+    const finalPath: string = `${root}/${stem}.${extension}`;
+    const tempPath: string = `${finalPath}.tmp`;
+    if (!pathExists(finalPath) && !pathExists(tempPath)) {
+      return new StickerTarget(finalPath, tempPath);
+    }
+  }
+  return null;
+}
+
+/** 兼容旧版与新版命名：生成前缀、安全 owner、时间戳、可选序号与 .jpg/_cut_*.png。 */
+const STICKER_FILE_PATTERN: RegExp =
+  /^(?:(?:bean|coffee)_[A-Za-z0-9_-]+_[0-9]+(?:_[0-9]+)?\.jpg|(?:bean|coffee)_[A-Za-z0-9_-]+_cut_[0-9]+(?:_[0-9]+)?\.png)$/;
+
+/** 仅接受本服务生成的 bean_/coffee_ 直接子文件，拒绝目录穿越与相似前缀。 */
+function isGeneratedStickerName(name: string): boolean {
+  return name.length > 0 && name.length <= STICKER_NAME_MAX_LENGTH &&
+    STICKER_FILE_PATTERN.test(name);
+}
+
+function closeFileQuietly(file: fileIo.File | null): void {
+  if (file === null) {
+    return;
+  }
+  try {
+    fileIo.closeSync(file);
+  } catch (error) {
+  }
+}
+
+function unlinkQuietly(path: string): void {
+  if (path.length === 0) {
+    return;
+  }
+  try {
+    fileIo.unlinkSync(path);
+  } catch (error) {
+  }
+}
+
+async function releasePixelMapQuietly(map: image.PixelMap | null): Promise<void> {
+  if (map === null) {
+    return;
+  }
+  try {
+    await map.release();
+  } catch (error) {
+  }
+}
 
 /**
  * 贴纸图片：系统相册选择 + 复制到应用沙箱 + 主体分割抠图。
@@ -28,9 +134,14 @@ const STICKER_DIST_INF: number = 1 << 28;
  * CoffeeLog.imageUri）。裁切结果文件名带 `_cut_`，供展示层判断透明 PNG。
  */
 export class StickerImageService {
-  /** 选择一张图片并复制到沙箱；失败/取消返回 null。 */
+  /** 选择一张图片并复制到沙箱；失败/取消返回 null，不留下半成品。 */
   static async pick(prefix: string, ownerId: string): Promise<string | null> {
+    let sourceFile: fileIo.File | null = null;
+    let tempPath: string = '';
     try {
+      if (!isAllowedStickerPrefix(prefix)) {
+        return null;
+      }
       const picker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
       const options: photoAccessHelper.PhotoSelectOptions = new photoAccessHelper.PhotoSelectOptions();
       options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
@@ -43,16 +154,23 @@ export class StickerImageService {
       if (context === null) {
         return null;
       }
-      const dest: string = `${context.filesDir}/${prefix}_${ownerId}_${Date.now()}.jpg`;
-      const file: fileIo.File = fileIo.openSync(result.photoUris[0], fileIo.OpenMode.READ_ONLY);
-      try {
-        fileIo.copyFileSync(file.fd, dest);
-      } finally {
-        fileIo.closeSync(file);
+      const target: StickerTarget | null = allocateStickerPath(context.filesDir, prefix, ownerId, false);
+      if (target === null) {
+        return null;
       }
-      return `file://${dest}`;
+      tempPath = target.tempPath;
+      sourceFile = fileIo.openSync(result.photoUris[0], fileIo.OpenMode.READ_ONLY);
+      fileIo.copyFileSync(sourceFile.fd, tempPath);
+      closeFileQuietly(sourceFile);
+      sourceFile = null;
+      fileIo.renameSync(tempPath, target.finalPath);
+      tempPath = '';
+      return `file://${target.finalPath}`;
     } catch (error) {
       return null;
+    } finally {
+      closeFileQuietly(sourceFile);
+      unlinkQuietly(tempPath);
     }
   }
 
@@ -70,6 +188,9 @@ export class StickerImageService {
     if (context === null) {
       return null;
     }
+    if (!isAllowedStickerPrefix(prefix)) {
+      return null;
+    }
     if (!canIUse('SystemCapability.AI.Vision.SubjectSegmentation')) {
       return null;
     }
@@ -78,13 +199,18 @@ export class StickerImageService {
     let foreground: image.PixelMap | null = null;
     let outlined: image.PixelMap | null = null;
     let imageSource: image.ImageSource | null = null;
+    let inputFile: fileIo.File | null = null;
+    let outFile: fileIo.File | null = null;
+    let packer: image.ImagePacker | null = null;
+    let tempPath: string = '';
     try {
-      const file: fileIo.File = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
-      imageSource = image.createImageSource(file.fd);
+      inputFile = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
+      imageSource = image.createImageSource(inputFile.fd);
       pixelMap = await imageSource.createPixelMap({
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888
       });
-      fileIo.closeSync(file);
+      closeFileQuietly(inputFile);
+      inputFile = null;
 
       const ready: boolean = await subjectSegmentation.init();
       if (!ready) {
@@ -112,34 +238,45 @@ export class StickerImageService {
       }
       const output: image.PixelMap = outlined === null ? foreground : outlined;
 
-      const dest: string = `${context.filesDir}/${prefix}_${ownerId}_cut_${Date.now()}.png`;
-      const out: fileIo.File = fileIo.openSync(dest,
-        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
-      const packer: image.ImagePacker = image.createImagePacker();
-      try {
-        await packer.packToFile(output, out.fd, { format: 'image/png', quality: 100 });
-      } finally {
-        fileIo.closeSync(out);
-        await packer.release();
+      const target: StickerTarget | null = allocateStickerPath(context.filesDir, prefix, ownerId, true);
+      if (target === null) {
+        return null;
       }
-      return `file://${dest}`;
+      tempPath = target.tempPath;
+      outFile = fileIo.openSync(tempPath,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      packer = image.createImagePacker();
+      await packer.packToFile(output, outFile.fd, { format: 'image/png', quality: 100 });
+      closeFileQuietly(outFile);
+      outFile = null;
+      fileIo.renameSync(tempPath, target.finalPath);
+      tempPath = '';
+      return `file://${target.finalPath}`;
     } catch (error) {
       return null;
     } finally {
-      if (outlined !== null) {
-        outlined.release();
+      closeFileQuietly(outFile);
+      closeFileQuietly(inputFile);
+      if (packer !== null) {
+        try {
+          await packer.release();
+        } catch (error) {
+        }
       }
-      if (foreground !== null) {
-        foreground.release();
-      }
-      if (pixelMap !== null) {
-        pixelMap.release();
-      }
+      unlinkQuietly(tempPath);
+      await releasePixelMapQuietly(outlined);
+      await releasePixelMapQuietly(foreground);
+      await releasePixelMapQuietly(pixelMap);
       if (imageSource !== null) {
-        imageSource.release();
+        try {
+          await imageSource.release();
+        } catch (error) {
+        }
       }
-      await subjectSegmentation.release().catch(() => {
-      });
+      try {
+        await subjectSegmentation.release();
+      } catch (error) {
+      }
     }
   }
 
@@ -329,15 +466,27 @@ export class StickerImageService {
     }
   }
 
-  /** 只删除应用沙箱里的副本，避免误删相册原图。 */
+  /** 只删除应用沙箱里本服务生成的副本，拒绝路径穿越、相似前缀与非生成文件。 */
   static remove(imageUri: string): void {
     const context: common.Context | null = StorageService.appContext();
-    if (context === null || imageUri.indexOf(context.filesDir) < 0) {
+    if (context === null || imageUri.length === 0) {
+      return;
+    }
+    const root: string = normalizeDirectory(context.filesDir);
+    if (root.length === 0) {
       return;
     }
     const path: string = imageUri.startsWith('file://') ? imageUri.substring(7) : imageUri;
+    const directoryPrefix: string = `${root}/`;
+    if (!path.startsWith(directoryPrefix)) {
+      return;
+    }
+    const name: string = path.substring(directoryPrefix.length);
+    if (!isGeneratedStickerName(name)) {
+      return;
+    }
     try {
-      fileIo.unlinkSync(path);
+      fileIo.unlinkSync(`${root}/${name}`);
     } catch (error) {
       // 文件已不存在时忽略。
     }
