@@ -4,11 +4,13 @@ import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar } from '../common/HdsTitleBar';
 import { AppConfig } from '../domain/app-config';
 import { PendingAction, RunPhase, WorkMode, isWorkingState } from '../domain/device-state';
+import { RunCommand, isStopping } from '../domain/run-control';
 import { TemperatureUnit, displayTemperature } from '../domain/device-params';
 import { deviceStateText, isCompleteState } from '../common/DeviceStateText';
 import { workErrorText } from '../common/WorkErrorText';
 import { modeText } from '../common/ModeText';
 import { ControlVM } from '../viewmodels/ControlVM';
+import { AppointmentStatus } from '../viewmodels/AppointmentVM';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { TemperatureGauge } from '../components/TemperatureGauge';
 import { BatteryRing } from '../components/BatteryRing';
@@ -38,12 +40,127 @@ export struct ControlPage {
   @StorageProp('controlCurrentTempF') currentF: number = 0;
   @StorageProp('controlPhase') phase: number = RunPhase.NONE;
   @StorageProp('controlErrorCode') errorCode: number = 0;
+  @StorageProp('controlCommand') command: number = RunCommand.NONE;
   @StorageProp('appointmentEnabled') appointmentEnabled: boolean = false;
   @StorageProp('appointmentTime') appointmentTime: string = '08:00';
   @StorageProp('appointmentMode') appointmentMode: number = WorkMode.HOT_EXTRACTION;
+  @StorageProp('appointmentStatus') appointmentStatus: number = AppointmentStatus.NONE;
 
-  private isWorking(): boolean {
+  private deviceWorking(): boolean {
     return isWorkingState(this.deviceState);
+  }
+
+  private startPending(): boolean {
+    return this.command === RunCommand.STARTING || this.command === RunCommand.START_UNCONFIRMED;
+  }
+
+  private stopPending(): boolean {
+    return isStopping(this.command);
+  }
+
+  private stopUnconfirmed(): boolean {
+    return this.command === RunCommand.STOP_UNCONFIRMED;
+  }
+
+  private stopping(): boolean {
+    return this.command === RunCommand.STOPPING;
+  }
+
+  /** 工作态或启停命令待确认期间统一锁定启动操作，保持紧急停止可用。 */
+  private busy(): boolean {
+    return this.deviceWorking() || this.startPending() || this.stopPending();
+  }
+
+  private hasCommandStatus(): boolean {
+    return this.command !== RunCommand.NONE;
+  }
+
+  private commandStatusText(): Resource {
+    if (this.command === RunCommand.STARTING) {
+      return $r('app.string.controlStartConfirming');
+    }
+    if (this.command === RunCommand.START_UNCONFIRMED) {
+      return $r('app.string.controlStartUnconfirmed');
+    }
+    if (this.command === RunCommand.STOPPING) {
+      return $r('app.string.controlStopConfirming');
+    }
+    return $r('app.string.controlStopUnconfirmed');
+  }
+
+  private commandStatusColor(): ResourceColor {
+    if (this.command === RunCommand.STOP_UNCONFIRMED) {
+      return AppTheme.ERROR;
+    }
+    if (this.command === RunCommand.START_UNCONFIRMED) {
+      return AppTheme.WARNING;
+    }
+    return AppTheme.ACCENT;
+  }
+
+  private commandStatusBackground(): ResourceColor {
+    if (this.command === RunCommand.STOP_UNCONFIRMED) {
+      return AppTheme.ERROR_SOFT;
+    }
+    if (this.command === RunCommand.START_UNCONFIRMED) {
+      return AppTheme.WARNING_SOFT;
+    }
+    return AppTheme.ACCENT_SOFT;
+  }
+
+  private commandStatusIcon(): Resource {
+    if (this.command === RunCommand.START_UNCONFIRMED || this.command === RunCommand.STOP_UNCONFIRMED) {
+      return $r('sys.symbol.exclamationmark_triangle_fill');
+    }
+    return $r('sys.symbol.clock');
+  }
+
+  private stopBarLabel(): Resource {
+    if (this.stopUnconfirmed()) {
+      return $r('app.string.stopRetryTitle');
+    }
+    if (this.stopping()) {
+      return $r('app.string.stopConfirmingTitle');
+    }
+    return $r('app.string.stopTip');
+  }
+
+  private stopBarIcon(): Resource {
+    return this.stopUnconfirmed() ? $r('sys.symbol.arrow_counterclockwise') : $r('sys.symbol.xmark');
+  }
+
+  private hasAppointmentSummary(): boolean {
+    return this.appointmentEnabled || this.appointmentStatus !== AppointmentStatus.NONE;
+  }
+
+  private appointmentStatusLabel(): Resource {
+    if (this.appointmentEnabled || this.appointmentStatus === AppointmentStatus.SCHEDULED) {
+      return $r('app.string.appointmentScheduled');
+    }
+    if (this.appointmentStatus === AppointmentStatus.EDITING) {
+      return $r('app.string.appointmentStatusEditing');
+    }
+    if (this.appointmentStatus === AppointmentStatus.EXECUTED) {
+      return $r('app.string.appointmentStatusExecuted');
+    }
+    if (this.appointmentStatus === AppointmentStatus.EXPIRED) {
+      return $r('app.string.appointmentStatusExpired');
+    }
+    if (this.appointmentStatus === AppointmentStatus.FAILED) {
+      return $r('app.string.appointmentStatusFailed');
+    }
+    return $r('app.string.appointmentScheduled');
+  }
+
+  private appointmentStatusColor(): ResourceColor {
+    if (!this.appointmentEnabled &&
+      (this.appointmentStatus === AppointmentStatus.EXPIRED || this.appointmentStatus === AppointmentStatus.FAILED)) {
+      return AppTheme.ERROR;
+    }
+    if (this.appointmentStatus === AppointmentStatus.EXECUTED) {
+      return AppTheme.SUCCESS;
+    }
+    return AppTheme.ACCENT;
   }
 
   private statusText(): Resource {
@@ -94,15 +211,27 @@ export struct ControlPage {
     if (!this.connected) {
       return;
     }
-    if (this.isWorking()) {
+    if (this.busy()) {
       if (mode === this.selectedMode) {
-        this.confirmStop();
+        this.requestStop();
       } else {
         this.toast($r('app.string.deviceIsWorkTip'));
       }
       return;
     }
     this.confirmStart(mode);
+  }
+
+  /** 停止确认中不重复下发；停止失败/超时直接重试，其余状态先确认。 */
+  private requestStop(): void {
+    if (!this.connected || !this.busy() || this.stopping()) {
+      return;
+    }
+    if (this.stopUnconfirmed()) {
+      ControlVM.stopRun();
+      return;
+    }
+    this.confirmStop();
   }
 
   private confirmStart(mode: number): void {
@@ -276,6 +405,25 @@ export struct ControlPage {
         .width('100%')
         .alignItems(VerticalAlign.Center)
 
+        // 启停命令确认状态（与设备七态分开投影）
+        if (this.hasCommandStatus()) {
+          Row({ space: AppTheme.SPACE_SM }) {
+            SymbolGlyph(this.commandStatusIcon())
+              .fontSize(AppTheme.ICON_SM)
+              .fontColor([this.commandStatusColor()])
+            Text(this.commandStatusText())
+              .fontSize(AppTheme.FONT_CAPTION)
+              .fontColor(this.commandStatusColor())
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .padding(AppTheme.SPACE_MD)
+          .backgroundColor(this.commandStatusBackground())
+          .borderRadius(AppTheme.ROW_RADIUS)
+          .alignItems(VerticalAlign.Center)
+          .accessibilityText(this.commandStatusText())
+        }
+
         // 设备错误码提示（A：PcmWorkErrorCode 1–5，仅真实设备会给出非 0 值）
         if (workErrorText(this.errorCode) !== null) {
           Row({ space: AppTheme.SPACE_SM }) {
@@ -302,7 +450,7 @@ export struct ControlPage {
             unit: this.unit,
             statusText: this.statusText(),
             statusSuccess: isCompleteState(this.deviceState),
-            showPhase: this.isWorking(),
+            showPhase: this.deviceWorking(),
             phaseText: this.phaseText(),
             isConnected: this.connected
           })
@@ -339,7 +487,7 @@ export struct ControlPage {
         ModeButtons({
           selected: this.selectedMode,
           isEnabled: this.connected,
-          working: this.isWorking(),
+          working: this.busy(),
           onSelect: (mode: number) => {
             this.onModeSelect(mode);
           }
@@ -395,15 +543,16 @@ export struct ControlPage {
         }
         .width('100%')
 
-        if (this.appointmentEnabled) {
+        if (this.hasAppointmentSummary()) {
           Row({ space: AppTheme.SPACE_XS }) {
-            Text($r('app.string.appointmentScheduled'))
+            Text(this.appointmentStatusLabel())
               .fontSize(AppTheme.FONT_CAPTION)
-              .fontColor(AppTheme.TEXT_SECONDARY)
+              .fontWeight(AppTheme.WEIGHT_MEDIUM)
+              .fontColor(this.appointmentStatusColor())
             Text(this.appointmentTime)
               .fontSize(AppTheme.FONT_CAPTION)
               .fontWeight(AppTheme.WEIGHT_MEDIUM)
-              .fontColor(AppTheme.ACCENT)
+              .fontColor(AppTheme.TEXT_SECONDARY)
             Text('·')
               .fontSize(AppTheme.FONT_CAPTION)
               .fontColor(AppTheme.TEXT_TERTIARY)
@@ -414,7 +563,7 @@ export struct ControlPage {
           .width('100%')
           .justifyContent(FlexAlign.Center)
           .padding({ top: AppTheme.SPACE_XS })
-          .accessibilityText($r('app.string.appointmentScheduled'))
+          .accessibilityText(this.appointmentStatusLabel())
         }
 
         Blank()
@@ -430,15 +579,15 @@ export struct ControlPage {
       .alignItems(HorizontalAlign.Start)
       .backgroundColor(AppTheme.BG)
 
-      if (this.isWorking()) {
+      if (this.connected && this.busy()) {
         FloatingActionBar({
-          label: $r('app.string.stopTip'),
-          icon: $r('sys.symbol.xmark'),
+          label: this.stopBarLabel(),
+          icon: this.stopBarIcon(),
           kind: ActionBarKind.DANGER,
-          isEnabled: true,
-          loading: false,
+          isEnabled: !this.stopping(),
+          loading: this.stopping(),
           onTap: () => {
-            this.confirmStop();
+            this.requestStop();
           }
         })
       } else if (!this.connected) {

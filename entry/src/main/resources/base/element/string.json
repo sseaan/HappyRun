@@ -157,6 +157,30 @@
       "value": "紧急停止"
     },
     {
+      "name": "stopConfirmingTitle",
+      "value": "停止确认中"
+    },
+    {
+      "name": "stopRetryTitle",
+      "value": "重试停止"
+    },
+    {
+      "name": "controlStartConfirming",
+      "value": "正在发送启动指令，等待设备确认…"
+    },
+    {
+      "name": "controlStartUnconfirmed",
+      "value": "启动待确认，可紧急停止"
+    },
+    {
+      "name": "controlStopConfirming",
+      "value": "正在停止，等待设备确认…"
+    },
+    {
+      "name": "controlStopUnconfirmed",
+      "value": "停止未确认，请重试停止"
+    },
+    {
       "name": "deviceIsWorkTip",
       "value": "设备正在制作中，请稍候再试"
     },
