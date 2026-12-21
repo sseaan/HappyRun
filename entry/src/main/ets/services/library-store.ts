@@ -54,8 +54,8 @@ export class LibraryStore {
     return filesDir + '/' + fileName;
   }
 
-  private static isNoSuchFile(error: Object | null): boolean {
-    if (error === null || error === undefined) {
+  private static isNoSuchFile(error: unknown): boolean {
+    if (error === null || typeof error !== 'object') {
       return false;
     }
     const detail: ErrorWithCode = error as ErrorWithCode;
@@ -104,14 +104,26 @@ export class LibraryStore {
     return true;
   }
 
+  /**
+   * 生成可交给 fileIo.write 的 ArrayBuffer：
+   * 仅当视图完整覆盖 ArrayBuffer 底层缓冲时零拷贝；否则复制当前切片，保留视图偏移与长度语义。
+   */
+  private static bytesForWrite(bytes: Uint8Array, offset: number): ArrayBuffer {
+    const backing: ArrayBufferLike = bytes.buffer;
+    if (offset === 0 && bytes.byteOffset === 0 && bytes.byteLength === backing.byteLength &&
+      backing instanceof ArrayBuffer) {
+      return backing;
+    }
+    const copy: ArrayBuffer = new ArrayBuffer(bytes.length - offset);
+    new Uint8Array(copy).set(bytes.subarray(offset));
+    return copy;
+  }
+
   private static async writeAll(fd: number, bytes: Uint8Array): Promise<void> {
     let offset: number = 0;
     while (offset < bytes.length) {
       const remaining: number = bytes.length - offset;
-      let buffer: ArrayBuffer = bytes.buffer;
-      if (offset !== 0 || bytes.byteOffset !== 0 || bytes.byteLength !== buffer.byteLength) {
-        buffer = bytes.slice(offset).buffer;
-      }
+      const buffer: ArrayBuffer = LibraryStore.bytesForWrite(bytes, offset);
       let written: number = 0;
       try {
         written = await fileIo.write(fd, buffer);
