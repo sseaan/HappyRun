@@ -1,7 +1,32 @@
 import { AppTheme } from '../common/AppTheme';
 import { DeviceInfo } from '../domain/device-info';
-import { DeviceService, ScanStatus } from '../services/device-service';
-import { DeviceListVM } from '../viewmodels/DeviceListVM';
+import { ScanResult, ScanStatus } from '../services/device-service';
+import { DeviceListVM, DeviceScanSession } from '../viewmodels/DeviceListVM';
+
+/**
+ * 扫描页面只读视图状态：每次界面 transition 整体替换新实例，
+ * 不直接修改内部字段，保证 @State 对象可观察性。
+ */
+class DeviceScanViewState {
+  readonly scanning: boolean;
+  readonly scanned: boolean;
+  readonly found: DeviceInfo[];
+  readonly nearby: number;
+  readonly scanError: number;
+
+  constructor(scanning: boolean, scanned: boolean, found: DeviceInfo[], nearby: number,
+    scanError: number) {
+    this.scanning = scanning;
+    this.scanned = scanned;
+    this.found = found;
+    this.nearby = nearby;
+    this.scanError = scanError;
+  }
+
+  static idle(): DeviceScanViewState {
+    return new DeviceScanViewState(false, false, [], 0, ScanStatus.OK);
+  }
+}
 
 /**
  * 添加设备（底部加号 / 设备页“添加设备”弹出的半模态卡片）。
@@ -11,10 +36,19 @@ import { DeviceListVM } from '../viewmodels/DeviceListVM';
 @Component
 export struct DeviceAddSheet {
   onClose: (added: boolean) => void = () => {};
-  @State private scanning: boolean = false;
-  @State private scanned: boolean = false;
-  @State private found: DeviceInfo[] = [];
-  @State private nearby: number = 0;
+  @State private scanView: DeviceScanViewState = DeviceScanViewState.idle();
+  private scanToken: number = 0;
+  private activeSession: DeviceScanSession | null = null;
+  private disposed: boolean = false;
+
+  aboutToAppear(): void {
+    this.disposed = false;
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+    this.cancelOwnScan();
+  }
 
   private toast(message: Resource): void {
     try {
@@ -24,30 +58,117 @@ export struct DeviceAddSheet {
     }
   }
 
-  private reportScanStatus(): void {
-    const status: number = DeviceService.scanStatus();
-    if (status === ScanStatus.PERMISSION_DENIED) {
-      this.toast($r('app.string.blePermissionDenied'));
-    } else if (status === ScanStatus.BLUETOOTH_OFF) {
-      this.toast($r('app.string.bleUnavailable'));
-    } else if (status === ScanStatus.NOT_SUPPORTED || status === ScanStatus.START_FAILED) {
-      this.toast($r('app.string.bleScanFailed'));
+  private scanErrorText(status: number): Resource {
+    if (status === ScanStatus.NOT_SUPPORTED) {
+      return $r('app.string.bleNotSupported');
     }
+    if (status === ScanStatus.PERMISSION_DENIED) {
+      return $r('app.string.blePermissionDenied');
+    }
+    if (status === ScanStatus.BLUETOOTH_OFF) {
+      return $r('app.string.bleUnavailable');
+    }
+    return $r('app.string.bleScanFailed');
+  }
+
+  private reportScanStatus(status: number): void {
+    if (status === ScanStatus.OK || status === ScanStatus.CANCELED) {
+      return;
+    }
+    this.toast(this.scanErrorText(status));
+  }
+
+  /** 使本组件的旧结果失效，并立即取消自己持有的会话。 */
+  private cancelOwnScan(): void {
+    this.scanToken++;
+    const session: DeviceScanSession | null = this.activeSession;
+    this.activeSession = null;
+    if (session !== null) {
+      try {
+        session.cancel();
+      } catch (error) {
+        // 已结束的会话再次取消按幂等处理。
+      }
+    }
+  }
+
+  private applyScanView(next: DeviceScanViewState): void {
+    this.scanView = next;
+  }
+
+  private resetScanView(): void {
+    this.applyScanView(DeviceScanViewState.idle());
+  }
+
+  private close(): void {
+    this.disposed = true;
+    this.cancelOwnScan();
+    this.resetScanView();
+    this.onClose(false);
   }
 
   private async onScan(): Promise<void> {
-    if (this.scanning) {
+    if (this.scanView.scanning || this.disposed) {
       return;
     }
-    this.scanning = true;
-    this.found = await DeviceListVM.searchDevices();
-    this.nearby = this.found.length === 0 ? DeviceService.scanNearbyCount() : 0;
-    this.scanned = true;
-    this.scanning = false;
-    this.reportScanStatus();
+    const token: number = ++this.scanToken;
+    this.applyScanView(new DeviceScanViewState(true, false, [], 0, ScanStatus.OK));
+    let scan: DeviceScanSession | null = null;
+    try {
+      scan = DeviceListVM.startScan();
+    } catch (error) {
+      if (token !== this.scanToken || this.disposed) {
+        return;
+      }
+      this.applyScanView(new DeviceScanViewState(false, false, [], 0, ScanStatus.START_FAILED));
+      this.reportScanStatus(ScanStatus.START_FAILED);
+      return;
+    }
+    if (scan === null) {
+      return;
+    }
+    const current: DeviceScanSession = scan;
+    this.activeSession = current;
+    let result: ScanResult;
+    try {
+      result = await current.result;
+    } catch (error) {
+      if (token !== this.scanToken || this.disposed) {
+        return;
+      }
+      if (this.activeSession === current) {
+        this.activeSession = null;
+      }
+      if (DeviceListVM.isScanCurrent(current.id)) {
+        this.applyScanView(new DeviceScanViewState(false, false, [], 0, ScanStatus.START_FAILED));
+        this.reportScanStatus(ScanStatus.START_FAILED);
+      } else {
+        this.applyScanView(new DeviceScanViewState(false, false, [], 0, ScanStatus.OK));
+      }
+      return;
+    }
+    if (token !== this.scanToken || this.disposed) {
+      return;
+    }
+    if (this.activeSession === current) {
+      this.activeSession = null;
+    }
+    if (result.status === ScanStatus.CANCELED || !DeviceListVM.isScanCurrent(current.id)) {
+      this.resetScanView();
+      return;
+    }
+    if (result.status !== ScanStatus.OK) {
+      this.applyScanView(new DeviceScanViewState(false, false, [], 0, result.status));
+      this.reportScanStatus(result.status);
+      return;
+    }
+    const nearby: number = result.devices.length === 0 ? result.nearby : 0;
+    this.applyScanView(new DeviceScanViewState(false, true, result.devices, nearby, ScanStatus.OK));
   }
 
   private onAdd(device: DeviceInfo): void {
+    this.disposed = true;
+    this.cancelOwnScan();
     DeviceListVM.addDevice(device);
     this.toast($r('app.string.deviceAdded'));
     this.onClose(true);
@@ -67,7 +188,7 @@ export struct DeviceAddSheet {
       .backgroundColor(AppTheme.GAUGE_TRACK)
       .accessibilityText($r('app.string.backTitle'))
       .onClick(() => {
-        this.onClose(false);
+        this.close();
       })
 
       Text($r('app.string.addMenuDevice'))
@@ -76,13 +197,13 @@ export struct DeviceAddSheet {
         .fontColor(AppTheme.TEXT_PRIMARY)
         .layoutWeight(1)
 
-      Text(this.scanning ? $r('app.string.scaning') : $r('app.string.reScan'))
+      Text(this.scanView.scanning ? $r('app.string.scaning') : $r('app.string.reScan'))
         .fontSize(AppTheme.FONT_TITLE)
         .fontWeight(AppTheme.WEIGHT_MEDIUM)
-        .fontColor(this.scanning ? AppTheme.TEXT_TERTIARY : AppTheme.ACCENT)
+        .fontColor(this.scanView.scanning ? AppTheme.TEXT_TERTIARY : AppTheme.ACCENT)
         .height(AppTheme.MIN_TOUCH)
         .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
-        .enabled(!this.scanning)
+        .enabled(!this.scanView.scanning)
         .onClick(() => {
           this.onScan();
         })
@@ -172,7 +293,7 @@ export struct DeviceAddSheet {
             .fontColor(AppTheme.TEXT_TERTIARY)
             .width('100%')
 
-          if (this.scanning) {
+          if (this.scanView.scanning) {
             Column({ space: AppTheme.SPACE_MD }) {
               LoadingProgress()
                 .width(AppTheme.LOADING_INDICATOR)
@@ -191,7 +312,26 @@ export struct DeviceAddSheet {
             .padding({ top: AppTheme.SPACE_XL, bottom: AppTheme.SPACE_XL })
             .backgroundColor(AppTheme.CARD_BG)
             .borderRadius(AppTheme.CARD_RADIUS)
-          } else if (this.scanned && this.found.length === 0) {
+          } else if (this.scanView.scanError !== ScanStatus.OK) {
+            Column({ space: AppTheme.SPACE_SM }) {
+              SymbolGlyph($r('sys.symbol.exclamationmark_triangle'))
+                .fontSize(AppTheme.EMPTY_ART_ICON)
+                .fontColor([AppTheme.ERROR])
+              Text(this.scanErrorText(this.scanView.scanError))
+                .fontSize(AppTheme.FONT_BODY)
+                .fontColor(AppTheme.TEXT_SECONDARY)
+                .textAlign(TextAlign.Center)
+            }
+            .width('100%')
+            .padding({
+              left: AppTheme.CARD_PADDING,
+              right: AppTheme.CARD_PADDING,
+              top: AppTheme.SPACE_XL,
+              bottom: AppTheme.SPACE_XL
+            })
+            .backgroundColor(AppTheme.CARD_BG)
+            .borderRadius(AppTheme.CARD_RADIUS)
+          } else if (this.scanView.scanned && this.scanView.found.length === 0) {
             Column({ space: AppTheme.SPACE_SM }) {
               SymbolGlyph($r('sys.symbol.cup'))
                 .fontSize(AppTheme.EMPTY_ART_ICON)
@@ -199,8 +339,8 @@ export struct DeviceAddSheet {
               Text($r('app.string.noDeviceSearched'))
                 .fontSize(AppTheme.FONT_BODY)
                 .fontColor(AppTheme.TEXT_SECONDARY)
-              if (this.nearby > 0) {
-                Text($r('app.string.bleNearbyUnsuitable', this.nearby))
+              if (this.scanView.nearby > 0) {
+                Text($r('app.string.bleNearbyUnsuitable', this.scanView.nearby))
                   .fontSize(AppTheme.FONT_TINY)
                   .fontColor(AppTheme.TEXT_TERTIARY)
                   .textAlign(TextAlign.Center)
@@ -210,8 +350,8 @@ export struct DeviceAddSheet {
             .padding({ top: AppTheme.SPACE_XL, bottom: AppTheme.SPACE_XL })
             .backgroundColor(AppTheme.CARD_BG)
             .borderRadius(AppTheme.CARD_RADIUS)
-          } else if (this.scanned) {
-            ForEach(this.found, (device: DeviceInfo) => {
+          } else if (this.scanView.scanned) {
+            ForEach(this.scanView.found, (device: DeviceInfo) => {
               this.deviceRow(device)
             }, (device: DeviceInfo) => device.id)
           }

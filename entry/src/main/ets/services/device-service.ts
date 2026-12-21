@@ -4,14 +4,7 @@ import { DeviceInfo } from '../domain/device-info';
 import { StorageService } from './storage';
 import { BleConstants, BleScanDevice } from './ble/ble-constants';
 import { BleLog } from './ble/ble-log';
-import {
-  displayNameOf,
-  isManufacturerMatch,
-  isNameMatch,
-  matchScanDevice,
-  ScanMatch,
-  scanMatchText
-} from './ble/ble-scan-match';
+import { ScanCandidates } from './ble/ble-scan-match';
 import { BleTransport } from './ble/ble-transport';
 import { HarmonyBleTransport } from './ble/harmony-ble-transport';
 import { PcmLink } from './ble/pcm-link';
@@ -23,10 +16,92 @@ export enum ScanStatus {
   NOT_SUPPORTED = 1,
   BLUETOOTH_OFF = 2,
   PERMISSION_DENIED = 3,
-  START_FAILED = 4
+  START_FAILED = 4,
+  CANCELED = 5
+}
+
+/** 一次扫描会话的最终结果。 */
+export interface ScanResult {
+  devices: DeviceInfo[];
+  status: ScanStatus;
+  nearby: number;
+}
+
+/** 扫描会话句柄：结果只结算一次，取消是幂等的。 */
+export interface ScanSession {
+  readonly result: Promise<ScanResult>;
+  cancel(): void;
+}
+
+class ActiveScanSession implements ScanSession {
+  readonly result: Promise<ScanResult>;
+  private cancelAction: (() => void) | null;
+  private canceled: boolean = false;
+
+  constructor(result: Promise<ScanResult>, cancelAction: (() => void) | null) {
+    this.result = result;
+    this.cancelAction = cancelAction;
+  }
+
+  cancel(): void {
+    if (this.canceled) {
+      return;
+    }
+    this.canceled = true;
+    const action: (() => void) | null = this.cancelAction;
+    this.cancelAction = null;
+    if (action !== null) {
+      action();
+    }
+  }
+}
+
+interface ErrorWithScanCode {
+  code?: number;
+}
+
+class ScanTask {
+  readonly session: ScanSession;
+  readonly candidates: ScanCandidates = new ScanCandidates();
+  timerId: number = -1;
+  settled: boolean = false;
+  scanStarted: boolean = false;
+  scanLink: PcmLink | null = null;
+  private readonly resolveResult: (result: ScanResult) => void;
+
+  constructor(onCancel: (task: ScanTask) => void) {
+    let resolve: (result: ScanResult) => void = () => {
+    };
+    const result: Promise<ScanResult> = new Promise<ScanResult>((done: (value: ScanResult) => void) => {
+      resolve = done;
+    });
+    this.resolveResult = resolve;
+    this.session = new ActiveScanSession(result, () => {
+      onCancel(this);
+    });
+  }
+
+  settle(result: ScanResult): void {
+    if (this.settled) {
+      return;
+    }
+    this.settled = true;
+    this.clearTimer();
+    this.resolveResult(result);
+  }
+
+  clearTimer(): void {
+    if (this.timerId !== -1) {
+      clearTimeout(this.timerId);
+      this.timerId = -1;
+    }
+  }
 }
 
 const BLE_PERMISSION: Permissions = 'ohos.permission.ACCESS_BLUETOOTH';
+const SCAN_ERROR_PERMISSION_DENIED: number = 201;
+const SCAN_ERROR_NOT_SUPPORTED: number = 801;
+const SCAN_ERROR_BLUETOOTH_OFF: number = 2900003;
 /**
  * 设备接入层（真实 BLE 唯一入口）。
  *
@@ -36,27 +111,29 @@ const BLE_PERMISSION: Permissions = 'ohos.permission.ACCESS_BLUETOOTH';
 export class DeviceService {
   private static instance: PcmLink | null = null;
   private static transport: BleTransport | null = null;
-  /** 最近一次扫描的分类结果与统计（页面提示用，不持久化）。 */
-  private static lastStatus: number = ScanStatus.OK;
-  private static lastNearby: number = 0;
-  private static lastMatched: number = 0;
-
-  static scanStatus(): number {
-    return DeviceService.lastStatus;
-  }
-
-  /** 最近一次扫描里看到的 BLE 设备总数（含不匹配的）。 */
-  static scanNearbyCount(): number {
-    return DeviceService.lastNearby;
-  }
+  private static activeScan: ScanTask | null = null;
+  private static connectAttempt: number = 0;
+  private static linkConnectAttempt: number = -1;
 
   /** 本机是否具备 BLE 能力（系统能力 + 蓝牙开关）。 */
   static isBleSupported(): boolean {
-    if (!canIUse('SystemCapability.Communication.Bluetooth.Core')) {
+    if (!DeviceService.hasBluetoothCapability()) {
       return false;
     }
-    const transport: BleTransport = DeviceService.ensureTransport();
-    return transport.isAvailable();
+    return DeviceService.isBluetoothOn();
+  }
+
+  private static hasBluetoothCapability(): boolean {
+    return canIUse('SystemCapability.Communication.Bluetooth.Core');
+  }
+
+  private static isBluetoothOn(): boolean {
+    try {
+      const transport: BleTransport = DeviceService.ensureTransport();
+      return transport.isAvailable();
+    } catch (error) {
+      return false;
+    }
   }
 
   /** 当前是否已获得蓝牙权限（不触发弹窗）。 */
@@ -69,7 +146,7 @@ export class DeviceService {
       return manager.checkAccessTokenSync(tokenId, BLE_PERMISSION) ===
         abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
     } catch (error) {
-      BleLog.warn('permission check failed: ' + JSON.stringify(error));
+      BleLog.warn('permission check failed');
       return false;
     }
   }
@@ -95,10 +172,10 @@ export class DeviceService {
           return true;
         }
       }
-      BleLog.warn('bluetooth permission denied: ' + JSON.stringify(result.authResults));
+      BleLog.warn('bluetooth permission denied');
       return false;
     } catch (error) {
-      BleLog.warn('bluetooth permission request failed: ' + JSON.stringify(error));
+      BleLog.warn('bluetooth permission request failed');
       return false;
     }
   }
@@ -117,115 +194,273 @@ export class DeviceService {
     return DeviceService.instance;
   }
 
-  /** 扫描设备：在扫描窗口内收集广播，按匹配规则挑选目标。 */
-  static async scan(): Promise<DeviceInfo[]> {
-    DeviceService.lastStatus = ScanStatus.OK;
-    DeviceService.lastNearby = 0;
-    DeviceService.lastMatched = 0;
-    if (!canIUse('SystemCapability.Communication.Bluetooth.Core')) {
-      DeviceService.lastStatus = ScanStatus.NOT_SUPPORTED;
-      return [];
+  /** 开始一次新扫描：旧会话立即取消，旧超时器与旧回调不再影响新会话。 */
+  static startScan(): ScanSession {
+    const previous: ScanTask | null = DeviceService.activeScan;
+    if (previous !== null) {
+      DeviceService.cancelTask(previous);
     }
-    const granted: boolean = await DeviceService.ensurePermission();
-    if (!granted) {
-      DeviceService.lastStatus = ScanStatus.PERMISSION_DENIED;
-      return [];
-    }
-    if (!DeviceService.isBleSupported()) {
-      DeviceService.lastStatus = ScanStatus.BLUETOOTH_OFF;
-      return [];
-    }
-    const all: BleScanDevice[] = [];
-    const seen: string[] = [];
-    const target: PcmLink = DeviceService.link();
-    const started: boolean = await target.scan((device: BleScanDevice) => {
-      if (seen.indexOf(device.id) >= 0) {
-        return;
-      }
-      seen.push(device.id);
-      all.push(device);
+    const task: ScanTask = new ScanTask((value: ScanTask): void => {
+      DeviceService.cancelTask(value);
     });
-    if (!started) {
-      DeviceService.lastStatus = ScanStatus.START_FAILED;
-      return [];
-    }
-    await DeviceService.delay(BleConstants.SCAN_WINDOW_MS);
-    target.stopScan();
-    return DeviceService.collectMatches(all);
+    DeviceService.activeScan = task;
+    BleLog.info('scan requested');
+    DeviceService.runScan(task).catch(() => {
+      if (DeviceService.isCurrentScan(task)) {
+        DeviceService.finishTask(task, ScanStatus.START_FAILED);
+      }
+    });
+    return task.session;
   }
 
-  /**
-   * 三轮匹配：
-   * 1. 名字（广播名 / 广播数据里的本地名）——可信度最高；
-   * 2. 厂商数据特征（工厂名批次，见 ble-scan-match）；
-   * 3. 广播里带 FFF0 服务——兜底。
-   * 每条结果都写诊断日志，便于真机核对到底收到了什么广播。
-   */
-  private static collectMatches(all: BleScanDevice[]): DeviceInfo[] {
-    const named: BleScanDevice[] = [];
-    const manufacturerMatched: BleScanDevice[] = [];
-    const serviceOnly: BleScanDevice[] = [];
-    for (let index = 0; index < all.length; index++) {
-      const device: BleScanDevice = all[index];
-      const match: number = matchScanDevice(device);
-      BleLog.info('candidate id=' + device.id + ' name="' + device.name + '" rssi=' + device.rssi +
-        ' match=' + scanMatchText(match));
-      if (isNameMatch(match)) {
-        named.push(device);
-      } else if (isManufacturerMatch(match)) {
-        manufacturerMatched.push(device);
-      } else if (match === ScanMatch.SERVICE_FFF0) {
-        serviceOnly.push(device);
+  /** 取消当前扫描会话（没有会话时无操作）。 */
+  static cancelScan(): void {
+    const task: ScanTask | null = DeviceService.activeScan;
+    if (task !== null) {
+      DeviceService.cancelTask(task);
+    }
+  }
+
+  private static isCurrentScan(task: ScanTask): boolean {
+    return DeviceService.activeScan === task && !task.settled;
+  }
+
+  private static async runScan(task: ScanTask): Promise<void> {
+    try {
+      if (!DeviceService.hasBluetoothCapability()) {
+        DeviceService.finishTask(task, ScanStatus.NOT_SUPPORTED);
+        return;
+      }
+      let granted: boolean = false;
+      try {
+        granted = await DeviceService.ensurePermission();
+      } catch (error) {
+        if (!DeviceService.isCurrentScan(task)) {
+          return;
+        }
+        DeviceService.finishTask(task, DeviceService.scanFailureStatus(error as Object));
+        return;
+      }
+      if (!DeviceService.isCurrentScan(task)) {
+        return;
+      }
+      if (!granted) {
+        DeviceService.finishTask(task, ScanStatus.PERMISSION_DENIED);
+        return;
+      }
+      if (!DeviceService.isBluetoothOn()) {
+        DeviceService.finishTask(task, ScanStatus.BLUETOOTH_OFF);
+        return;
+      }
+      const link: PcmLink = DeviceService.link();
+      task.scanLink = link;
+      task.scanStarted = true;
+      let started: boolean = false;
+      try {
+        started = await link.scan((device: BleScanDevice): void => {
+          if (!DeviceService.isCurrentScan(task)) {
+            return;
+          }
+          try {
+            task.candidates.add(device);
+          } catch (error) {
+            BleLog.warn('scan candidate ignored');
+          }
+        });
+      } catch (error) {
+        if (!DeviceService.isCurrentScan(task)) {
+          return;
+        }
+        DeviceService.finishTask(task, DeviceService.scanFailureStatus(error as Object));
+        return;
+      }
+      if (!DeviceService.isCurrentScan(task)) {
+        return;
+      }
+      if (!started) {
+        DeviceService.finishTask(task, ScanStatus.START_FAILED);
+        return;
+      }
+      task.timerId = setTimeout((): void => {
+        if (!DeviceService.isCurrentScan(task)) {
+          return;
+        }
+        DeviceService.finishTask(task, ScanStatus.OK);
+      }, BleConstants.SCAN_WINDOW_MS);
+    } catch (error) {
+      if (DeviceService.isCurrentScan(task)) {
+        DeviceService.finishTask(task, DeviceService.scanFailureStatus(error as Object));
       }
     }
-    let used: BleScanDevice[] = named;
-    if (used.length === 0) {
-      used = manufacturerMatched;
+  }
+
+  private static scanFailureStatus(error: Object): ScanStatus {
+    try {
+      const detail: ErrorWithScanCode = error as ErrorWithScanCode;
+      if (detail.code === SCAN_ERROR_PERMISSION_DENIED) {
+        return ScanStatus.PERMISSION_DENIED;
+      }
+      if (detail.code === SCAN_ERROR_NOT_SUPPORTED) {
+        return ScanStatus.NOT_SUPPORTED;
+      }
+      if (detail.code === SCAN_ERROR_BLUETOOTH_OFF) {
+        return ScanStatus.BLUETOOTH_OFF;
+      }
+    } catch (readError) {
+      return ScanStatus.START_FAILED;
     }
-    if (used.length === 0) {
-      used = serviceOnly;
+    return ScanStatus.START_FAILED;
+  }
+
+  private static cancelTask(task: ScanTask): void {
+    if (task.settled) {
+      return;
     }
-    DeviceService.lastNearby = all.length;
-    DeviceService.lastMatched = used.length;
-    BleLog.info('scan done: nearby=' + all.length + ' nameMatched=' + named.length +
-      ' manufacturerMatched=' + manufacturerMatched.length + ' serviceMatched=' + serviceOnly.length +
-      ' used=' + used.length);
-    const found: DeviceInfo[] = [];
-    for (let index = 0; index < used.length; index++) {
-      const device: BleScanDevice = used[index];
-      const display: string = displayNameOf(device, matchScanDevice(device));
-      // 电量在连接后才可信，这里用 -1 表示“未知”。
-      found.push(new DeviceInfo(device.id, display.length > 0 ? display : device.id, -1));
+    if (DeviceService.activeScan === task) {
+      DeviceService.activeScan = null;
+      DeviceService.stopTaskScan(task);
     }
-    return found;
+    const result: ScanResult = DeviceService.buildResult(task, ScanStatus.CANCELED);
+    task.settle(result);
+    BleLog.info('scan canceled');
+  }
+
+  private static finishTask(task: ScanTask, status: ScanStatus): void {
+    if (task.settled) {
+      return;
+    }
+    if (DeviceService.activeScan === task) {
+      DeviceService.activeScan = null;
+      DeviceService.stopTaskScan(task);
+    }
+    const result: ScanResult = DeviceService.buildResult(task, status);
+    task.settle(result);
+    BleLog.info('scan finished status=' + status + ' nearby=' + result.nearby +
+      ' matched=' + result.devices.length);
+  }
+
+  private static stopTaskScan(task: ScanTask): void {
+    if (!task.scanStarted) {
+      return;
+    }
+    task.scanStarted = false;
+    const link: PcmLink | null = task.scanLink;
+    task.scanLink = null;
+    if (link === null) {
+      return;
+    }
+    try {
+      link.stopScan();
+    } catch (error) {
+      BleLog.warn('scan stop failed');
+    }
+  }
+
+  private static buildResult(task: ScanTask, status: ScanStatus): ScanResult {
+    let devices: DeviceInfo[] = [];
+    let nearby: number = 0;
+    try {
+      devices = task.candidates.matches();
+    } catch (error) {
+      devices = [];
+      BleLog.warn('scan matches unavailable');
+    }
+    try {
+      nearby = task.candidates.nearby();
+    } catch (error) {
+      nearby = 0;
+      BleLog.warn('scan nearby unavailable');
+    }
+    return {
+      devices: devices,
+      status: status,
+      nearby: nearby
+    };
   }
 
   /** 连接并初始化。返回 null 表示成功，否则是 ConnectFailure 的原因。 */
   static async connect(deviceId: string): Promise<number | null> {
-    if (!DeviceService.isBleSupported()) {
-      return ConnectFailure.BLUETOOTH_OFF;
+    const attempt: number = ++DeviceService.connectAttempt;
+    DeviceService.cancelScan();
+    if (!DeviceService.hasBluetoothCapability()) {
+      BleLog.warn('connect failed: not supported');
+      return ConnectFailure.NOT_SUPPORTED;
     }
-    const granted: boolean = await DeviceService.ensurePermission();
-    if (!granted) {
-      return ConnectFailure.BLUETOOTH_OFF;
-    }
+    let granted: boolean = false;
     try {
-      BleLog.info('connect requested: ' + deviceId);
-      await DeviceService.link().connect(deviceId);
-      BleLog.info('connect ok: ' + deviceId);
-      return null;
+      granted = await DeviceService.ensurePermission();
     } catch (error) {
-      const message: string = (error as Error).message;
-      BleLog.warn('connect failed: ' + message);
+      granted = false;
+    }
+    if (attempt !== DeviceService.connectAttempt) {
+      BleLog.info('connect canceled');
+      return ConnectFailure.CANCELED;
+    }
+    if (!granted) {
+      BleLog.warn('connect failed: permission denied');
+      return ConnectFailure.PERMISSION_DENIED;
+    }
+    if (!DeviceService.isBluetoothOn()) {
+      BleLog.warn('connect failed: bluetooth off');
+      return ConnectFailure.BLUETOOTH_OFF;
+    }
+    DeviceService.cancelScan();
+    if (attempt !== DeviceService.connectAttempt) {
+      BleLog.info('connect canceled');
+      return ConnectFailure.CANCELED;
+    }
+    const link: PcmLink = DeviceService.link();
+    DeviceService.linkConnectAttempt = attempt;
+    try {
+      BleLog.info('connect requested');
+      await link.connect(deviceId);
+    } catch (error) {
+      if (DeviceService.linkConnectAttempt === attempt) {
+        DeviceService.linkConnectAttempt = -1;
+      }
+      if (attempt !== DeviceService.connectAttempt) {
+        BleLog.info('connect canceled');
+        return ConnectFailure.CANCELED;
+      }
+      const failure: number = DeviceService.connectFailureCode(error as Error);
+      BleLog.warn('connect failed: code=' + failure);
+      return failure;
+    }
+    const ownsLink: boolean = DeviceService.linkConnectAttempt === attempt;
+    if (ownsLink) {
+      DeviceService.linkConnectAttempt = -1;
+    }
+    if (attempt !== DeviceService.connectAttempt) {
+      if (ownsLink) {
+        try {
+          await link.disconnect();
+        } catch (error) {
+          // 旧连接清理失败不覆盖取消结果。
+        }
+      }
+      BleLog.info('connect canceled');
+      return ConnectFailure.CANCELED;
+    }
+    BleLog.info('connect ok');
+    return null;
+  }
+
+  private static connectFailureCode(error: Error): number {
+    try {
+      const message: string = error.message;
       const parsed: number = Number(message);
-      if (!isNaN(parsed) && parsed > 0) {
+      if (!isNaN(parsed) && parsed > 0 && parsed <= 999 && Math.floor(parsed) === parsed) {
         return parsed;
       }
+    } catch (parseError) {
       return ConnectFailure.GENERIC;
     }
+    return ConnectFailure.GENERIC;
   }
 
   static async disconnect(): Promise<boolean> {
+    DeviceService.connectAttempt += 1;
+    DeviceService.linkConnectAttempt = -1;
     try {
       await DeviceService.link().disconnect();
       return true;
@@ -289,13 +524,5 @@ export class DeviceService {
 
   static onLinkLost(listener: (reason: number) => void): void {
     DeviceService.link().setLinkLostListener(listener);
-  }
-
-  private static delay(milliseconds: number): Promise<void> {
-    return new Promise<void>((resolve: () => void) => {
-      setTimeout(() => {
-        resolve();
-      }, milliseconds);
-    });
   }
 }

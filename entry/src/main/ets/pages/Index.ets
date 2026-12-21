@@ -3,6 +3,7 @@ import { AppRoutes, AppNav } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
 import { immersiveTitleBar } from '../common/HdsTitleBar';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
+import { DeviceService } from '../services/device-service';
 import { ConnectVM } from '../viewmodels/ConnectVM';
 import { ControlVM } from '../viewmodels/ControlVM';
 import { DeviceParamsVM } from '../viewmodels/DeviceParamsVM';
@@ -30,6 +31,7 @@ import { LibraryVM } from '../viewmodels/LibraryVM';
 
 const LIBRARY_READY: number = 2;
 const LIBRARY_FAILED: number = 3;
+const SHEET_DISMISS_OFFSET: number = 56;
 
 /**
  * 唯一 Activity 级页面：持有 NavPathStack。
@@ -56,7 +58,11 @@ struct Index {
   @State private sheetVisible: boolean = false;
 
   onSheetMode(): void {
-    this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
+    const nextVisible: boolean = this.sheetMode !== AddSheetMode.NONE;
+    if (!nextVisible) {
+      DeviceListVM.cancelScan();
+    }
+    this.sheetVisible = nextVisible;
   }
 
   /** 外部切换 tab（记录页/健康管理、清理设置）时同步根 Swiper；底栏点击也只走这一条路。 */
@@ -69,6 +75,8 @@ struct Index {
   }
 
   private closeSheet(): void {
+    // 点遮罩/拖拽/系统返回/卡片关闭都通过这里收起，先取消本轮扫描。
+    DeviceListVM.cancelScan();
     this.sheetVisible = false;
     AddSheetVM.close();
   }
@@ -89,6 +97,20 @@ struct Index {
     AppNav.attach(this.stack);
     this.swiperIndex = this.tab;
     this.sheetVisible = this.sheetMode !== AddSheetMode.NONE;
+  }
+
+  aboutToDisappear(): void {
+    DeviceListVM.cancelScan();
+  }
+
+  onBackPress(): boolean {
+    if (this.sheetMode !== AddSheetMode.NONE) {
+      AddSheetVM.close();
+      DeviceListVM.cancelScan();
+      DeviceService.cancelScan();
+      return true;
+    }
+    return false;
   }
 
   private libraryReady(): boolean {
@@ -332,6 +354,14 @@ struct Index {
     .width('100%')
     .height(AppTheme.SPACE_XL)
     .justifyContent(FlexAlign.Center)
+    .gesture(
+      PanGesture({ direction: PanDirection.Down, distance: AppTheme.SPACE_SM })
+        .onActionEnd((event: GestureEvent) => {
+          if (event.offsetY > SHEET_DISMISS_OFFSET) {
+            this.closeSheet();
+          }
+        })
+    )
   }
 
   @Builder

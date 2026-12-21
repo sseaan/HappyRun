@@ -582,11 +582,15 @@
     },
     {
       "name": "bleUnavailable",
-      "value": "蓝牙不可用，请检查系统蓝牙开关"
+      "value": "手机蓝牙已关闭，请打开蓝牙后重试"
+    },
+    {
+      "name": "bleNotSupported",
+      "value": "当前设备不支持蓝牙，无法搜索或连接设备"
     },
     {
       "name": "blePermissionDenied",
-      "value": "未授予蓝牙权限，无法搜索设备"
+      "value": "未授予蓝牙权限，无法搜索或连接设备"
     },
     {
       "name": "bleScanHint",
@@ -614,7 +618,7 @@
     },
     {
       "name": "bleScanFailed",
-      "value": "无法启动蓝牙扫描，请检查系统蓝牙开关后重试"
+      "value": "无法启动蓝牙扫描，请稍后重试"
     },
     {
       "name": "bleNearbyUnsuitable",

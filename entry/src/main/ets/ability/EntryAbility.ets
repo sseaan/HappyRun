@@ -38,12 +38,14 @@ export default class EntryAbility extends UIAbility {
 
   onDestroy(): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'EntryAbility onDestroy');
+    DeviceListVM.cancelScan();
+    DeviceService.cancelScan();
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
-        hilog.error(DOMAIN, TAG, 'Failed to load the content. Cause: %{public}s', JSON.stringify(err));
+        hilog.error(DOMAIN, TAG, 'Failed to load the content. code=%{public}d', err.code);
         return;
       }
       hilog.info(DOMAIN, TAG, '%{public}s', 'Succeeded in loading the content.');
@@ -55,7 +57,7 @@ export default class EntryAbility extends UIAbility {
       mainWindow.setWindowLayoutFullScreen(true);
       SafeArea.capture(windowStage);
     } catch (error) {
-      hilog.warn(DOMAIN, TAG, 'Failed to enable full-screen layout: %{public}s', JSON.stringify(error));
+      hilog.warn(DOMAIN, TAG, 'Failed to enable full-screen layout');
     }
   }
 
@@ -71,5 +73,8 @@ export default class EntryAbility extends UIAbility {
 
   onBackground(): void {
     hilog.info(DOMAIN, TAG, '%{public}s', 'EntryAbility onBackground');
+    // 进入后台立即取消扫描；不触碰权限申请与已建立的连接。
+    DeviceListVM.cancelScan();
+    DeviceService.cancelScan();
   }
 }

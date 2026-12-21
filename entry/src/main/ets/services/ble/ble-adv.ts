@@ -5,7 +5,7 @@
  * HarmonyOS 的 ScanResult.deviceName 只在广播/扫描响应真的带名字时才有值，
  * 对端把名字放在别的 AD 结构（或只发短名）时它就是空串。
  * 因此这里把 ScanResult.data 按 AD 结构拆出本地名 / 服务 UUID / 厂商数据，
- * 既用于匹配目标设备，也用于真机日志核对原始广播。
+ * 用于匹配目标设备；原始广播 hex 仅在调用方明确需要时构造（调试/单测）。
  *
  * 规则来源：Bluetooth Core Specification, Supplement to the Bluetooth Core Specification, Part A。
  */
@@ -75,7 +75,7 @@ function uuid128(bytes: Uint8Array, start: number, end: number): string {
     raw.substring(16, 20) + '-' + raw.substring(20);
 }
 
-/** 一次广播解析结果（纯数据，便于日志与单测）。 */
+/** 一次广播解析结果（纯数据，供匹配与单测使用）。 */
 export class AdvInfo {
   /** AD 0x08 / 0x09 里的本地名。 */
   readonly names: string[];
@@ -85,7 +85,7 @@ export class AdvInfo {
   readonly manufacturerIds: number[];
   /** 与 manufacturerIds 一一对应的厂商数据（不含 2 字节厂商 ID），十六进制小写。 */
   readonly manufacturerPayloads: string[];
-  /** 原始数据十六进制，真机日志用。 */
+  /** 原始数据十六进制；仅按需保留，默认运行时不需要。 */
   readonly hex: string;
 
   constructor(names: string[], serviceUuids: string[], manufacturerIds: number[], manufacturerPayloads: string[],
@@ -96,16 +96,10 @@ export class AdvInfo {
     this.manufacturerPayloads = manufacturerPayloads;
     this.hex = hex;
   }
-
-  describe(): string {
-    return 'names=[' + this.names.join('|') + '] uuids=[' + this.serviceUuids.join('|') +
-      '] mfr=[' + this.manufacturerIds.join('|') + '] mfrData=[' + this.manufacturerPayloads.join('|') +
-      '] hex=' + this.hex;
-  }
 }
 
-/** 解析一段广播数据；空数据返回空结果（不抛错）。 */
-export function parseAdvData(buffer: ArrayBuffer): AdvInfo {
+/** 解析一段广播数据；空数据返回空结果（不抛错）。includeHex=false 时不构造原始十六进制。 */
+export function parseAdvData(buffer: ArrayBuffer, includeHex: boolean = true): AdvInfo {
   const names: string[] = [];
   const serviceUuids: string[] = [];
   const manufacturerIds: number[] = [];
@@ -114,7 +108,7 @@ export function parseAdvData(buffer: ArrayBuffer): AdvInfo {
     return new AdvInfo(names, serviceUuids, manufacturerIds, manufacturerPayloads, '');
   }
   const bytes: Uint8Array = new Uint8Array(buffer);
-  const hex: string = toHex(bytes);
+  const hex: string = includeHex ? toHex(bytes) : '';
   let index: number = 0;
   while (index + 1 < bytes.length) {
     const length: number = bytes[index];

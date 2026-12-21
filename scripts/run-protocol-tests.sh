@@ -53,3 +53,6 @@ TSC="$TSC" node "$ROOT/tests/library/store.cjs"
 TSC="$TSC" node "$ROOT/tests/library/form.cjs"
 # 贴纸、大图解码/分割串行与咖啡描边用例。
 TSC="$TSC" node "$ROOT/tests/library/sticker.cjs"
+# BLE 扫描会话与平台边界用例（真实 DeviceService / PcmLink / 扫描匹配）。
+TSC="$TSC" node "$ROOT/tests/ble/scan.cjs"
+TSC="$TSC" node "$ROOT/tests/ble/transport.cjs"

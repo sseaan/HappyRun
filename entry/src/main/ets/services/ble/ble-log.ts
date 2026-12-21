@@ -6,7 +6,8 @@ const TAG: string = 'HappyRunBle';
 /**
  * 蓝牙诊断日志（唯一出口）。
  *
- * 真实 BLE 的行为只能靠真机确认，扫描/连接/写特征的关键状态与原始广播内容都走这里，
+ * 只允许写入固定事件、计数与受限数值错误码；
+ * 不得写入设备标识/名称、广播内容、UUID 明细、收发报文或异常文本。
  * 抓日志：`hdc shell hilog | grep HappyRunBle`。
  */
 export class BleLog {

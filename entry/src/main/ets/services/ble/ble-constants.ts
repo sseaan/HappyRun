@@ -75,7 +75,7 @@ export class BleScanDevice {
   readonly advNames: string[];
   /** 广播数据里出现的服务 UUID：16 位为 4 位短码（fff0），其余为标准全码。 */
   readonly serviceUuids: string[];
-  /** 广播数据十六进制，真机排查用。 */
+  /** 广播数据十六进制；仅测试/诊断按需保留，运行时可为空。 */
   readonly advHex: string;
   /** 广播里的厂商 ID（AD 0xFF）。 */
   readonly manufacturerIds: number[];

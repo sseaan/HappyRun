@@ -116,7 +116,11 @@ export enum ConnectFailure {
   CANCELED = 9,
   GENERIC = 10,
   /** 时间戳握手超时（DeviceConnectionFailure.timestampTimeout）。 */
-  TIMESTAMP_TIMEOUT = 11
+  TIMESTAMP_TIMEOUT = 11,
+  /** 本机不具备 BLE 能力（系统能力不可用）。 */
+  NOT_SUPPORTED = 12,
+  /** 蓝牙权限被拒绝。 */
+  PERMISSION_DENIED = 13
 }
 
 /** 运行阶段（逆向逻辑：先加热到预设，再预浸泡 → 停顿 → 萃取）。 */

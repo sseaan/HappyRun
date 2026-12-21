@@ -2,7 +2,6 @@ import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme } from '../common/AppTheme';
 import { PendingAction } from '../domain/device-state';
 import { DeviceInfo } from '../domain/device-info';
-import { DeviceService } from '../services/device-service';
 import { DeviceListVM } from '../viewmodels/DeviceListVM';
 import { DeviceCard } from '../components/DeviceCard';
 import { AddSheetVM } from '../viewmodels/AddSheetVM';
@@ -67,11 +66,8 @@ export struct DeviceListPage {
   }
 
   private onConnect(device: DeviceInfo): void {
-    if (!DeviceService.isBleSupported()) {
-      // 系统蓝牙不可用时直接拦截（不做无意义的跳转）。
-      this.toast($r('app.string.bleUnavailable'));
-      return;
-    }
+    // 发起连接前先取消进行中的扫描；蓝牙能力/权限由服务连接流程处理。
+    DeviceListVM.cancelScan();
     DeviceListVM.setTarget(device);
     AppNav.push(AppRoutes.CONNECT);
   }

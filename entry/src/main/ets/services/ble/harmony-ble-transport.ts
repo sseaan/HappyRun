@@ -15,14 +15,35 @@ function uuidMatches(uuid: string, shortUuid: string): boolean {
   return lower.startsWith('0000' + shortUuid + '-');
 }
 
-/** ArrayBuffer → number[]（ArkTS 不允许 Uint8Array 直接当 number[] 用）。 */
-function toHexText(bytes: number[]): string {
-  let text: string = '';
-  for (let index = 0; index < bytes.length; index++) {
-    const value: number = bytes[index] & 0xff;
-    text += (value < 16 ? '0' : '') + value.toString(16);
+const MAX_ERROR_CODE: number = 0x7fffffff;
+const SCAN_ERROR_PERMISSION: number = 201;
+const SCAN_ERROR_UNSUPPORTED: number = 801;
+const SCAN_ERROR_BLUETOOTH: number = 2900003;
+
+/** 只提取受限数值错误码（非负 32 位整数），不记录异常文本。 */
+function errorCodeOf(failure: BusinessError | null | undefined): number {
+  if (failure === null || failure === undefined) {
+    return -1;
   }
-  return text;
+  try {
+    const code: number = failure.code;
+    if (typeof code === 'number' && isFinite(code) && Math.floor(code) === code &&
+      code >= 0 && code <= MAX_ERROR_CODE) {
+      return code;
+    }
+  } catch (ignored) {
+    // 非平台错误对象没有可用的数字错误码。
+  }
+  return -1;
+}
+
+/** 扫描原生接口可明确分类的错误码。 */
+function isScanError(error: BusinessError | null): boolean {
+  if (error === null) {
+    return false;
+  }
+  const code: number = errorCodeOf(error);
+  return code === SCAN_ERROR_PERMISSION || code === SCAN_ERROR_UNSUPPORTED || code === SCAN_ERROR_BLUETOOTH;
 }
 
 function toBytes(buffer: ArrayBuffer): number[] {
@@ -123,6 +144,18 @@ class GattSession {
   }
 }
 
+/** 单轮扫描的独立状态：旧轮次回调失效后不能污染新一轮。 */
+class ScanRound {
+  listener: ScanListener | null;
+  callback: ((results: Array<ble.ScanResult>) => void) | null = null;
+  started: boolean = false;
+  reports: number = 0;
+
+  constructor(listener: ScanListener) {
+    this.listener = listener;
+  }
+}
+
 /**
  * HarmonyOS 真实 BLE 传输（@kit.ConnectivityKit）。
  *
@@ -136,61 +169,99 @@ class GattSession {
  */
 export class HarmonyBleTransport implements BleTransport {
   private session: GattSession | null = null;
-  private scanListener: ScanListener | null = null;
+  private scanRound: ScanRound | null = null;
   private bytesListener: BytesListener | null = null;
   private connectionListener: ConnectionListener | null = null;
-  private deviceFindCallback: ((results: Array<ble.ScanResult>) => void) | null = null;
-  private foundCount: number = 0;
 
   isAvailable(): boolean {
     try {
       const state: access.BluetoothState = access.getState();
       if (state !== access.BluetoothState.STATE_ON) {
-        BleLog.warn('bluetooth state=' + state + ' (not ON)');
+        BleLog.warn('bluetooth off');
         return false;
       }
       return true;
     } catch (error) {
       // 无权限或蓝牙服务不可用时按不可用处理。
-      const failure: BusinessError = error as BusinessError;
-      BleLog.warn('bluetooth state unavailable: ' + failure.code + ' ' + failure.message);
+      BleLog.warn('bluetooth unavailable: code=' + errorCodeOf(error as BusinessError));
       return false;
     }
   }
 
   async startScan(listener: ScanListener): Promise<boolean> {
+    // 重入先结束上一轮，旧注册与旧回调立即失效。
+    this.stopScan();
     if (!this.isAvailable()) {
-      BleLog.warn('scan skipped: bluetooth not available');
+      BleLog.warn('scan skipped: bluetooth unavailable');
       return false;
     }
-    this.scanListener = listener;
-    this.foundCount = 0;
+    const round: ScanRound = new ScanRound(listener);
+    this.scanRound = round;
     const callback = (results: Array<ble.ScanResult>): void => {
-      for (let index = 0; index < results.length; index++) {
-        this.handleScanResult(results[index]);
+      for (let index = 0; index < results.length && this.scanRound === round; index++) {
+        this.handleScanResult(round, results[index]);
       }
     };
-    this.deviceFindCallback = callback;
+    round.callback = callback;
     try {
       ble.on('BLEDeviceFind', callback);
     } catch (error) {
-      BleLog.warn('subscribe BLEDeviceFind failed: ' + JSON.stringify(error));
-      this.stopScan();
+      const failure: BusinessError = error as BusinessError;
+      BleLog.warn('scan subscribe failed: code=' + errorCodeOf(failure));
+      this.cancelRound(round);
+      if (isScanError(failure)) {
+        throw failure;
+      }
       return false;
     }
-    // 优先用扩展扫描（BLE 5 扩展广播只有打开它才会上报），被拒绝时回退到普通扫描。
-    if (this.tryStartScan(true)) {
-      BleLog.info('scan started (extended): prefix=' + BleConstants.ADV_NAME_PREFIXES.join('/') + ', window=' +
-        BleConstants.SCAN_WINDOW_MS + 'ms');
+    if (this.scanRound !== round) {
+      this.cancelRound(round);
+      return false;
+    }
+    // 优先用扩展扫描（BLE 5 扩展广播只有打开它才会上报），API < 26 只走普通扫描。
+    let pendingError: BusinessError | null = null;
+    if (HarmonyBleTransport.supportsExtendedScan()) {
+      const extendedError: BusinessError | null = this.tryStartScan(round, true);
+      if (round.started) {
+        BleLog.info('scan started: mode=extended');
+        return true;
+      }
+      if (extendedError !== null && isScanError(extendedError)) {
+        if (errorCodeOf(extendedError) !== SCAN_ERROR_UNSUPPORTED) {
+          // 201/2900003 不重试降级。
+          this.cancelRound(round);
+          throw extendedError;
+        }
+        // 801 允许先回退普通扫描，回退仍失败时再抛出。
+        pendingError = extendedError;
+      }
+      if (this.scanRound !== round) {
+        this.cancelRound(round);
+        return false;
+      }
+    }
+    const legacyError: BusinessError | null = this.tryStartScan(round, false);
+    if (round.started) {
+      BleLog.info('scan started: mode=legacy');
       return true;
     }
-    if (this.tryStartScan(false)) {
-      BleLog.info('scan started (legacy): prefix=' + BleConstants.ADV_NAME_PREFIXES.join('/') + ', window=' +
-        BleConstants.SCAN_WINDOW_MS + 'ms');
-      return true;
+    if (legacyError !== null && isScanError(legacyError)) {
+      this.cancelRound(round);
+      throw legacyError;
     }
-    this.stopScan();
+    if (this.scanRound === round) {
+      this.cancelRound(round);
+      if (pendingError !== null) {
+        throw pendingError;
+      }
+      BleLog.warn('scan start failed');
+    }
     return false;
+  }
+
+  /** `isExtended` 自 API 26 起提供，兼容基线是 6.1.0(23)。 */
+  private static supportsExtendedScan(): boolean {
+    return deviceInfo.apiAvailable('26.0.0');
   }
 
   private static scanOptions(extended: boolean): ble.ScanOptions {
@@ -201,8 +272,8 @@ export class HarmonyBleTransport implements BleTransport {
       phyType: ble.PhyType.PHY_LE_ALL_SUPPORTED,
       reportMode: ble.ScanReportMode.NORMAL
     };
-    // `isExtended` 自 API 26 起提供，兼容基线是 6.1.0(23)：低版本设备不设置该字段，
-    // 否则低版本会直接报参数错误（真机上相当于丢掉整个扫描）。
+    // 低版本不设置该字段，否则会直接报参数错误（真机上相当于丢掉整个扫描）。
+    // 直接写 apiAvailable 版本闸门，SDK 编译器才能识别 @since 26.0.0 属性访问。
     if (deviceInfo.apiAvailable('26.0.0')) {
       options.isExtended = extended;
     }
@@ -210,60 +281,93 @@ export class HarmonyBleTransport implements BleTransport {
   }
 
   /** 启动一次扫描；空数组会被底层判为非法参数（401），无过滤器必须传 null。 */
-  private tryStartScan(extended: boolean): boolean {
+  private tryStartScan(round: ScanRound, extended: boolean): BusinessError | null {
+    if (this.scanRound !== round) {
+      return null;
+    }
+    const mode: string = extended ? 'extended' : 'legacy';
     try {
-      ble.startBLEScan(null, HarmonyBleTransport.scanOptions(extended));
-      return true;
+      // SDK 参数声明为 Array<ScanFilter>，但官方文档与真机要求“无过滤器必须传 null”（空数组会触发 401）。
+      // 仅在此处做定点类型兼容断言，保持运行时实参为 null，绝不改成 []。
+      ble.startBLEScan(null as unknown as Array<ble.ScanFilter>, HarmonyBleTransport.scanOptions(extended));
     } catch (error) {
       const failure: BusinessError = error as BusinessError;
-      BleLog.warn('scan start failed (extended=' + extended + '): ' + failure.code + ' ' + failure.message);
-      return false;
+      BleLog.warn('scan start rejected: mode=' + mode + ' code=' + errorCodeOf(failure));
+      return failure;
     }
+    if (this.scanRound !== round) {
+      if (this.scanRound === null) {
+        HarmonyBleTransport.stopPlatformScan();
+      }
+      return null;
+    }
+    round.started = true;
+    return null;
   }
 
-  /** 单条扫描结果：解析广播 + 打印明细（真机定位靠这条日志）。 */
-  private handleScanResult(result: ble.ScanResult): void {
-    this.foundCount++;
+  /** 单条扫描结果：只解析匹配所需数据，不构造原始包 hex，也不记录设备信息。 */
+  private handleScanResult(round: ScanRound, result: ble.ScanResult): void {
+    round.reports++;
     const name: string = result.deviceName === undefined ? '' : result.deviceName;
-    let adv: AdvInfo = parseAdvData(result.data);
-    BleLog.info('scan #' + this.foundCount + ' id=' + result.deviceId + ' name="' + name + '" rssi=' + result.rssi +
-      ' connectable=' + result.connectable + ' ' + adv.describe());
-    const listener: ScanListener | null = this.scanListener;
+    const adv: AdvInfo = parseAdvData(result.data, false);
+    const listener: ScanListener | null = round.listener;
     if (listener !== null) {
       listener(new BleScanDevice(result.deviceId, name, result.rssi, adv.names, adv.serviceUuids, adv.hex,
         adv.manufacturerIds, adv.manufacturerPayloads, result.connectable === true));
     }
   }
 
-  stopScan(): void {
-    const callback = this.deviceFindCallback;
-    this.deviceFindCallback = null;
-    if (callback !== null) {
-      try {
-        ble.off('BLEDeviceFind', callback);
-      } catch (error) {
-        // 忽略取消注册失败。
-      }
+  private cancelRound(round: ScanRound): void {
+    if (this.scanRound === round) {
+      this.scanRound = null;
+    }
+    round.listener = null;
+    const callback: ((results: Array<ble.ScanResult>) => void) | null = round.callback;
+    round.callback = null;
+    if (callback === null) {
+      return;
     }
     try {
-      ble.stopBLEScan();
-      BleLog.info('scan stopped, ' + this.foundCount + ' report(s) seen');
+      ble.off('BLEDeviceFind', callback);
     } catch (error) {
-      // 未在扫描时停止会抛错，忽略。
+      BleLog.warn('scan unsubscribe failed: code=' + errorCodeOf(error as BusinessError));
     }
+  }
+
+  private static stopPlatformScan(): void {
+    try {
+      ble.stopBLEScan();
+    } catch (error) {
+      BleLog.warn('scan stop failed: code=' + errorCodeOf(error as BusinessError));
+    }
+  }
+
+  stopScan(): void {
+    const round: ScanRound | null = this.scanRound;
+    if (round === null) {
+      return;
+    }
+    this.cancelRound(round);
+    if (!round.started) {
+      return;
+    }
+    round.started = false;
+    HarmonyBleTransport.stopPlatformScan();
+    BleLog.info('scan stopped: reports=' + round.reports);
   }
 
   async connect(deviceId: string): Promise<number> {
     this.closeSession();
     if (!isBluetoothAddress(deviceId)) {
       // 非蓝牙地址直接判为链路失败，不要把 401 当成“服务缺失”。
-      BleLog.warn('connect rejected: not a bluetooth address: ' + deviceId);
+      BleLog.warn('connect rejected: invalid address');
       return ConnectFailure.LINK_FAILED;
     }
     let session: GattSession;
     try {
       session = new GattSession(ble.createGattClientDevice(deviceId));
     } catch (error) {
+      BleLog.warn('gatt client create failed: code=' + errorCodeOf(error as BusinessError));
       return ConnectFailure.LINK_FAILED;
     }
     this.session = session;
@@ -275,7 +379,6 @@ export class HarmonyBleTransport implements BleTransport {
         }
         // STATE_CONNECTING / STATE_DISCONNECTING 只是过程态：当成结果会让刚发起的连接被立刻取消。
         const profileState: number = state.state;
-        BleLog.info('connection state change: ' + profileState);
         if (profileState === constant.ProfileConnectionState.STATE_CONNECTED) {
           if (session.connected || session.connectResolver === null) {
             return;
@@ -283,11 +386,13 @@ export class HarmonyBleTransport implements BleTransport {
           session.connected = true;
           session.connectResolver();
           session.connectResolver = null;
+          BleLog.info('connection connected');
           const listener: ConnectionListener | null = this.connectionListener;
           if (listener !== null) {
             listener(true, profileState);
           }
         } else if (profileState === constant.ProfileConnectionState.STATE_DISCONNECTED) {
+          BleLog.info('connection disconnected');
           this.closeSession();
           const listener: ConnectionListener | null = this.connectionListener;
           if (listener !== null) {
@@ -302,7 +407,6 @@ export class HarmonyBleTransport implements BleTransport {
           return;
         }
         const received: number[] = toBytes(characteristic.characteristicValue);
-        BleLog.info('rx< ' + toHexText(received));
         listener(received);
       };
       session.mtuCallback = (mtu: number): void => {
@@ -339,7 +443,7 @@ export class HarmonyBleTransport implements BleTransport {
     } catch (error) {
       if (this.session === session) {
         this.closeSession();
-        BleLog.warn('connect failed: ' + String(error));
+        BleLog.warn('connect failed: code=' + errorCodeOf(error as BusinessError));
       }
       return ConnectFailure.LINK_FAILED;
     }
@@ -357,25 +461,19 @@ export class HarmonyBleTransport implements BleTransport {
         return ConnectFailure.LINK_FAILED;
       }
     } catch (error) {
-      BleLog.warn('service discovery failed: ' + JSON.stringify(error));
+      BleLog.warn('service discovery failed: code=' + errorCodeOf(error as BusinessError));
       return ConnectFailure.SERVICES_UNAVAILABLE;
     }
+    BleLog.info('services discovered: count=' + services.length);
     let writeChar: ble.BLECharacteristic | null = null;
     let notifyChar: ble.BLECharacteristic | null = null;
     for (let s = 0; s < services.length; s++) {
       const service: ble.GattService = services[s];
-      BleLog.info('service ' + service.serviceUuid + ' chars=' + service.characteristics.length);
       if (!uuidMatches(service.serviceUuid, 'fff0')) {
         continue;
       }
       for (let c = 0; c < service.characteristics.length; c++) {
         const characteristic: ble.BLECharacteristic = service.characteristics[c];
-        const props: ble.GattProperties | undefined = characteristic.properties;
-        const propText: string = props === undefined ? '?' :
-          ('notify=' + (props.notify === true) + ',indicate=' + (props.indicate === true) +
-            ',write=' + (props.write === true) + ',writeNoResponse=' + (props.writeNoResponse === true) +
-            ',read=' + (props.read === true));
-        BleLog.info('  characteristic ' + characteristic.characteristicUuid + ' ' + propText);
         if (uuidMatches(characteristic.characteristicUuid, 'fff1')) {
           notifyChar = characteristic;
         } else if (uuidMatches(characteristic.characteristicUuid, 'fff2')) {
@@ -384,7 +482,8 @@ export class HarmonyBleTransport implements BleTransport {
       }
     }
     if (writeChar === null || notifyChar === null) {
-      BleLog.warn('fff0/fff1/fff2 not found (write=' + (writeChar !== null) + ' notify=' + (notifyChar !== null) + ')');
+      BleLog.warn('required characteristics missing: write=' + (writeChar !== null ? 1 : 0) +
+        ' notify=' + (notifyChar !== null ? 1 : 0));
       return ConnectFailure.SERVICES_UNAVAILABLE;
     }
     await this.negotiateMtu(session);
@@ -407,7 +506,8 @@ export class HarmonyBleTransport implements BleTransport {
         if (this.session !== session) {
           return ConnectFailure.LINK_FAILED;
         }
-        BleLog.warn('notify subscribe attempt ' + attempt + ' failed: ' + String(error));
+        BleLog.warn('notify subscribe failed: attempt=' + attempt + ' code=' +
+          errorCodeOf(error as BusinessError));
         if (attempt === 1) {
           await session.delay(300);
         }
@@ -425,7 +525,7 @@ export class HarmonyBleTransport implements BleTransport {
       });
     } catch (error) {
       if (this.session === session) {
-        BleLog.warn('mtu negotiation failed: ' + String(error));
+        BleLog.warn('mtu negotiation failed: code=' + errorCodeOf(error as BusinessError));
       }
     } finally {
       session.mtuResolver = null;
@@ -437,7 +537,8 @@ export class HarmonyBleTransport implements BleTransport {
     const props: ble.GattProperties | undefined = source.properties;
     const notify: boolean = props !== undefined && props.notify === true;
     const indicate: boolean = props !== undefined && props.indicate === true;
-    const value: Uint8Array = new Uint8Array(2);
+    const descriptorValue: ArrayBuffer = new ArrayBuffer(2);
+    const value: Uint8Array = new Uint8Array(descriptorValue);
     // 只有 indicate 时 CCCD 必须写 0x0002，否则设备无法回包。
     value[0] = (indicate && !notify) ? 0x02 : 0x01;
     value[1] = 0x00;
@@ -445,7 +546,7 @@ export class HarmonyBleTransport implements BleTransport {
       serviceUuid: source.serviceUuid,
       characteristicUuid: source.characteristicUuid,
       descriptorUuid: BleConstants.CCCD_UUID,
-      descriptorValue: value.buffer
+      descriptorValue: descriptorValue
     };
     const target: ble.BLECharacteristic = {
       serviceUuid: source.serviceUuid,
@@ -525,11 +626,10 @@ export class HarmonyBleTransport implements BleTransport {
       if (this.session !== session || !session.connected) {
         return false;
       }
-      BleLog.info('tx> (' + (writeType === ble.GattWriteType.WRITE ? 'ack' : 'noack') + ') ' + toHexText(bytes));
       return true;
     } catch (error) {
       if (this.session === session) {
-        BleLog.warn('write failed: ' + String(error));
+        BleLog.warn('write failed: code=' + errorCodeOf(error as BusinessError));
       }
       return false;
     }

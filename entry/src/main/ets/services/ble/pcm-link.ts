@@ -81,6 +81,8 @@ export class PcmLink {
   private connected: boolean = false;
   private fragmentCommand: number = -1;
   private fragmentPayload: number[] = [];
+  private scanSequence: number = 0;
+  private scanRestoreStage: LinkStage | null = null;
 
   constructor(transport: BleTransport) {
     this.transport = transport;
@@ -105,12 +107,48 @@ export class PcmLink {
 
   async scan(listener: (device: BleScanDevice) => void): Promise<boolean> {
     if (!this.transport.isAvailable()) return false;
-    if (this.stage !== LinkStage.READY && this.stage !== LinkStage.CONNECTING &&
-      this.stage !== LinkStage.INITIALIZING) this.stage = LinkStage.SCANNING;
-    return this.transport.startScan(listener);
+    const sequence: number = ++this.scanSequence;
+    if (this.stage === LinkStage.IDLE || this.stage === LinkStage.FAILED) {
+      this.scanRestoreStage = this.stage;
+      this.stage = LinkStage.SCANNING;
+    } else if (this.stage === LinkStage.SCANNING && this.scanRestoreStage === null) {
+      this.scanRestoreStage = LinkStage.IDLE;
+    }
+    let started: boolean = false;
+    try {
+      started = await this.transport.startScan(listener);
+    } catch (error) {
+      if (sequence === this.scanSequence) this.restoreScanStage();
+      throw error;
+    }
+    if (sequence !== this.scanSequence) return false;
+    if (!started) {
+      this.restoreScanStage();
+      this.stopTransportScan();
+      return false;
+    }
+    return true;
   }
 
-  stopScan(): void { this.transport.stopScan(); }
+  stopScan(): void {
+    this.scanSequence += 1;
+    this.restoreScanStage();
+    this.stopTransportScan();
+  }
+
+  private restoreScanStage(): void {
+    const restore: LinkStage | null = this.scanRestoreStage;
+    this.scanRestoreStage = null;
+    if (restore !== null && this.stage === LinkStage.SCANNING) this.stage = restore;
+  }
+
+  private stopTransportScan(): void {
+    try {
+      this.transport.stopScan();
+    } catch (error) {
+      // 传输层未开始或已经清理时忽略停止失败。
+    }
+  }
 
   async connect(deviceId: string): Promise<void> {
     const session: number = this.beginSession(LinkStage.CONNECTING);
@@ -235,6 +273,8 @@ export class PcmLink {
 
   private beginSession(stage: LinkStage): number {
     this.generation += 1;
+    this.scanSequence += 1;
+    this.scanRestoreStage = null;
     this.stopPolling();
     this.clearPending();
     this.writeQueue = [];

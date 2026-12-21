@@ -8,6 +8,12 @@ export function connectFailureText(failure: number): Resource {
   if (failure === ConnectFailure.BLUETOOTH_OFF) {
     return $r('app.string.openBtTip');
   }
+  if (failure === ConnectFailure.NOT_SUPPORTED) {
+    return $r('app.string.bleNotSupported');
+  }
+  if (failure === ConnectFailure.PERMISSION_DENIED) {
+    return $r('app.string.blePermissionDenied');
+  }
   if (failure === ConnectFailure.NOT_FOUND) {
     return $r('app.string.noDeviceSearched');
   }

@@ -1,9 +1,36 @@
 import { DeviceListPhase, PendingAction } from '../domain/device-state';
 import { DeviceInfo } from '../domain/device-info';
-import { DeviceService } from '../services/device-service';
+import { DeviceService, ScanResult, ScanSession } from '../services/device-service';
 import { StorageService } from '../services/storage';
 import { DeviceKeys } from './DeviceKeys';
 import { ControlVM } from './ControlVM';
+
+/** VM 暴露给页面的单轮扫描会话：带代次，旧轮次完成/取消不会影响新轮次。 */
+export class DeviceScanSession implements ScanSession {
+  readonly id: number;
+  readonly result: Promise<ScanResult>;
+  private readonly session: ScanSession;
+  private canceled: boolean = false;
+
+  constructor(id: number, session: ScanSession) {
+    this.id = id;
+    this.session = session;
+    this.result = session.result;
+  }
+
+  cancel(): void {
+    if (this.canceled) {
+      return;
+    }
+    this.canceled = true;
+    DeviceListVM.cancelScanById(this.id);
+    try {
+      this.session.cancel();
+    } catch (error) {
+      // 已结束的会话再次取消按幂等处理。
+    }
+  }
+}
 
 /**
  * 设备列表 ViewModel。
@@ -18,6 +45,9 @@ export class DeviceListVM {
   private static selectedDevice: DeviceInfo | null = null;
   /** 上次成功连接的设备 ID：独立于 CONNECTED_ID，意外断连清空连接态后仍可用于重连。 */
   private static lastConnectedDeviceId: string = '';
+  private static scanSerial: number = 0;
+  private static currentScanId: number = 0;
+  private static activeScan: DeviceScanSession | null = null;
 
   /** 应用启动时写入默认值；已在运行中则不覆盖。 */
   static init(): void {
@@ -76,35 +106,53 @@ export class DeviceListVM {
   }
 
   /**
-   * 扫描：进入 SCANNING → 延迟 → FOUND。
-   * 返回是否发现设备，供页面决定是否提示。
+   * 开始一轮扫描：先取消上一轮，返回带代次的会话。
+   * 页面只通过本 VM 启动/取消扫描，旧轮次结果由代次隔离。
    */
-  static async scan(): Promise<boolean> {
-    if (DeviceListVM.phase() === DeviceListPhase.SCANNING ||
-      DeviceListVM.pending() !== PendingAction.NONE || DeviceListVM.isConnected()) {
-      return false;
+  static startScan(): DeviceScanSession {
+    DeviceListVM.cancelScan();
+    const id: number = ++DeviceListVM.scanSerial;
+    // startScan 总会在内部任务中结算 START_FAILED；拿到会话后再登记，
+    // 不可达的同步异常由调用方恢复，且 cancelScan 已清空状态，不留悬空 id。
+    const session: ScanSession = DeviceService.startScan();
+    DeviceListVM.currentScanId = id;
+    const scan: DeviceScanSession = new DeviceScanSession(id, session);
+    DeviceListVM.activeScan = scan;
+    session.result.then((): void => {
+      DeviceListVM.finishScan(id);
+    }).catch((): void => {
+      DeviceListVM.finishScan(id);
+    });
+    return scan;
+  }
+
+  /** 取消当前扫描会话；只取消本 VM 自己持有的那一轮。 */
+  static cancelScan(): void {
+    const scan: DeviceScanSession | null = DeviceListVM.activeScan;
+    DeviceListVM.activeScan = null;
+    DeviceListVM.currentScanId = 0;
+    if (scan !== null) {
+      scan.cancel();
     }
-    AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.SCANNING);
-    try {
-      const devices: DeviceInfo[] = await DeviceService.scan();
-      if (devices.length === 0) {
-        AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
-        AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.FOUND);
-        return false;
-      }
-      const device: DeviceInfo = devices[0];
-      AppStorage.setOrCreate(DeviceKeys.DEVICE_NAME, device.name);
-      if (device.battery >= 0) {
-        AppStorage.setOrCreate(DeviceKeys.BATTERY, device.battery);
-      }
-      AppStorage.setOrCreate(DeviceKeys.CONNECTED, false);
-      AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, true);
-      AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.FOUND);
-      return true;
-    } catch (error) {
-      AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
-      AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.FOUND);
-      return false;
+  }
+
+  /** 该代次是否仍是最近一轮扫描（取消或开始新一轮后旧结果失效）。 */
+  static isScanCurrent(id: number): boolean {
+    return id > 0 && DeviceListVM.currentScanId === id;
+  }
+
+  static cancelScanById(id: number): void {
+    if (DeviceListVM.currentScanId === id) {
+      DeviceListVM.currentScanId = 0;
+    }
+    if (DeviceListVM.activeScan !== null && DeviceListVM.activeScan.id === id) {
+      DeviceListVM.activeScan = null;
+    }
+  }
+
+  private static finishScan(id: number): void {
+    if (DeviceListVM.activeScan !== null && DeviceListVM.activeScan.id === id) {
+      DeviceListVM.activeScan = null;
     }
   }
 
@@ -220,15 +268,6 @@ export class DeviceListVM {
     ControlVM.enterStandby();
   }
 
-  /** 搜索页的一次性扫描：只返回结果，不改列表状态。 */
-  static async searchDevices(): Promise<DeviceInfo[]> {
-    try {
-      return await DeviceService.scan();
-    } catch (error) {
-      return [];
-    }
-  }
-
   /** 把搜索结果加入“我的设备”（按 id 去重），并持久化。 */
   static addDevice(device: DeviceInfo): void {
     const list: DeviceInfo[] = DeviceListVM.devices();
@@ -310,6 +349,7 @@ export class DeviceListVM {
 
   /** 回到“未扫描”状态（供 M6 清除本地设置复用）。 */
   static reset(): void {
+    DeviceListVM.cancelScan();
     ControlVM.enterStandby();
     AppStorage.setOrCreate(DeviceKeys.PHASE, DeviceListPhase.IDLE);
     AppStorage.setOrCreate(DeviceKeys.HAS_DEVICE, false);
