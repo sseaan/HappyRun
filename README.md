@@ -10,7 +10,7 @@
 
 [![HarmonyOS NEXT](https://img.shields.io/badge/HarmonyOS-NEXT-0A59F7?logo=harmonyos&logoColor=white)](https://developer.huawei.com/consumer/cn/harmonyos/)
 [![API](https://img.shields.io/badge/API-23%2B-2FB89A)](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/)
-[![Version](https://img.shields.io/badge/version-1.0.4-black)](https://github.com/sseaan/HappyRun/releases)
+[![Version](https://img.shields.io/badge/version-1.0.5-black)](https://github.com/sseaan/HappyRun/releases)
 [![BLE](https://img.shields.io/badge/BLE-PCM03S--MAX-E8793A)](AGENT.md)
 
 [功能](#功能) · [截图](#截图) · [技术栈](#技术栈) · [快速开始](#快速开始) · [构建](#构建) · [文档](#文档) · [隐私](#隐私与安全)
@@ -29,7 +29,7 @@ HappyRun 是**支持 Cera+ 咖啡机（如 PCM03S-MAX）控制的咖啡工具应
 - **健康管理**：周/月/年杯数统计，与咖啡记录分开；
 - **本地优先**：无账号、无云端、无网络请求，数据仅保存在本机 Preferences 与沙箱文件。
 
-> 当前版本：`1.0.4`<br>
+> 当前版本：`1.0.5`<br>
 > 最低兼容：HarmonyOS 6.1.0（API 23）<br>
 > 开发/构建环境：DevEco Studio 26.0.1.290 / SDK 26.0.1（API 26）<br>
 > 真机与远程 CI：待验证（见 [`docs/release.md`](docs/release.md)）
@@ -59,7 +59,7 @@ HappyRun 是**支持 Cera+ 咖啡机（如 PCM03S-MAX）控制的咖啡工具应
 
 ## 截图
 
-> 以下为当前 1.0.4 界面；设备页展示空态。
+> 以下为当前 1.0.5 界面；设备页展示空态。
 
 | 设备 | 豆仓（堆叠） | 豆子详情 | 记录 |
 |:---:|:---:|:---:|:---:|

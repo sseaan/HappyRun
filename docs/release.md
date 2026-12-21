@@ -158,13 +158,13 @@ hvigorw assembleApp --mode project -p product=default -p buildMode=release --no-
 
 ## 4. 发版流程
 
-### 4.1 发版（1.0.4，历史记录）
+### 4.1 发版（1.0.5，当前）
 
 > 1.0.4 已发布（2026-12-10），以下为历史记录；后续版本须同时满足 §2.4、§3.6 与 §3，未验证不得宣称可发版。
 
-1. 改 `AppScope/app.json5` 的 `versionName`（当前 `1.0.4`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
+1. 改 `AppScope/app.json5` 的 `versionName`（当前 `1.0.5`）与 `versionCode`（`major×1e6 + minor×1e3 + patch×10`）；
 2. 本地 `./scripts/run-protocol-tests.sh` + `hvigorw assembleHap ... -p buildMode=release`；
-3. 提交并推送 → 打**签名标签** `git tag -s v1.0.4 -m "HappyRun 1.0.4"` → `git push origin v1.0.4`；
+3. 提交并推送 → 打**签名标签** `git tag -s v1.0.5 -m "HappyRun 1.0.5"` → `git push origin v1.0.5`；
 4. 历史流程为 `release-build` 自动出包并发布正式 Release（含 unsigned HAP/APP 与校验和）；现行要求见 §2.4/§3.6，远程 CI 待验证。
 
 ### 4.2 正式版（真机核验通过后）
