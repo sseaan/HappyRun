@@ -1,3 +1,4 @@
+import { CupStatsCodec, CupStatsIndex } from '../domain/cup-stats';
 import { WorkMode } from '../domain/device-state';
 import { StorageService } from '../services/storage';
 
@@ -25,6 +26,9 @@ export class CupStatsKeys {
  * - 数据本地持久化。
  */
 export class CupStatsVM {
+  private static cachedEncoded: string = '';
+  private static cachedIndex: CupStatsIndex | null = null;
+
   static init(): void {
     if (AppStorage.get<string>(CupStatsKeys.DATA) === undefined) {
       AppStorage.setOrCreate(CupStatsKeys.DATA, '');
@@ -43,34 +47,17 @@ export class CupStatsVM {
     return value === undefined ? '' : value;
   }
 
-  private static countOf(encoded: string, key: string): number {
-    const segments: string[] = encoded.length === 0 ? [] : encoded.split(';');
-    for (let index = 0; index < segments.length; index++) {
-      const pair: string[] = segments[index].split('=');
-      if (pair.length === 2 && pair[0] === key) {
-        return Number(pair[1]);
-      }
+  /** 同版本数据复用索引；AppStorage 被 load/清除/外部改写后按原串变化自动失效。 */
+  private static index(): CupStatsIndex {
+    const encoded: string = CupStatsVM.raw();
+    const cached: CupStatsIndex | null = CupStatsVM.cachedIndex;
+    if (cached !== null && CupStatsVM.cachedEncoded === encoded) {
+      return cached;
     }
-    return 0;
-  }
-
-  private static put(encoded: string, key: string, count: number): string {
-    const segments: string[] = encoded.length === 0 ? [] : encoded.split(';');
-    const next: string[] = [];
-    let replaced: boolean = false;
-    for (let index = 0; index < segments.length; index++) {
-      const pair: string[] = segments[index].split('=');
-      if (pair.length === 2 && pair[0] === key) {
-        next.push(`${key}=${count}`);
-        replaced = true;
-      } else if (segments[index].length > 0) {
-        next.push(segments[index]);
-      }
-    }
-    if (!replaced) {
-      next.push(`${key}=${count}`);
-    }
-    return next.join(';');
+    const parsed: CupStatsIndex = CupStatsCodec.parse(encoded);
+    CupStatsVM.cachedEncoded = encoded;
+    CupStatsVM.cachedIndex = parsed;
+    return parsed;
   }
 
   private static pad(value: number): string {
@@ -87,29 +74,16 @@ export class CupStatsVM {
       return;
     }
     const today: string = CupStatsVM.dayKey(new Date());
-    const next: string = CupStatsVM.put(CupStatsVM.raw(), today, CupStatsVM.countOf(CupStatsVM.raw(), today) + 1);
+    const current: number = CupStatsVM.index().countOn(today);
+    const next: string = CupStatsCodec.put(CupStatsVM.raw(), today, current + 1);
     AppStorage.setOrCreate(CupStatsKeys.DATA, next);
     StorageService.saveCupStats(next).catch(() => {
     });
   }
 
   static totalCount(): number {
-    const encoded: string = CupStatsVM.raw();
-    if (encoded.length === 0) {
-      return 0;
-    }
-    const segments: string[] = encoded.split(';');
-    let total: number = 0;
-    for (let index = 0; index < segments.length; index++) {
-      const pair: string[] = segments[index].split('=');
-      if (pair.length === 2) {
-        total += Number(pair[1]);
-      }
-    }
-    return total;
+    return CupStatsVM.index().total;
   }
-
-
 
   /** 指定偏移月的每日桶（offset=0 当月；标签只给 1、6、11… 与最后一天）。 */
   static bucketsForMonth(offset: number): CupBucket[] {
@@ -119,12 +93,12 @@ export class CupStatsVM {
     const month: number = first.getMonth();
     const days: number = new Date(year, month + 1, 0).getDate();
     const prefix: string = `${year}-${CupStatsVM.pad(month + 1)}-`;
-    const encoded: string = CupStatsVM.raw();
+    const index: CupStatsIndex = CupStatsVM.index();
     const list: CupBucket[] = [];
     for (let day = 1; day <= days; day++) {
       const key: string = `${prefix}${CupStatsVM.pad(day)}`;
       const showLabel: boolean = day === 1 || day % 5 === 1 || day === days;
-      list.push(new CupBucket(showLabel ? day.toString() : '', CupStatsVM.countOf(encoded, key)));
+      list.push(new CupBucket(showLabel ? day.toString() : '', index.countOn(key)));
     }
     return list;
   }
@@ -144,12 +118,15 @@ export class CupStatsVM {
 
   static bucketsForWeek(offset: number): CupBucket[] {
     const start: Date = CupStatsVM.weekStart(offset);
-    const encoded: string = CupStatsVM.raw();
+    const cursor: Date = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    const index: CupStatsIndex = CupStatsVM.index();
     const list: CupBucket[] = [];
-    for (let index = 0; index < 7; index++) {
-      const date: Date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + index);
-      const key: string = CupStatsVM.dayKey(date);
-      list.push(new CupBucket(`${date.getMonth() + 1}/${date.getDate()}`, CupStatsVM.countOf(encoded, key)));
+    for (let day = 0; day < 7; day++) {
+      if (day > 0) {
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      const key: string = CupStatsVM.dayKey(cursor);
+      list.push(new CupBucket(`${cursor.getMonth() + 1}/${cursor.getDate()}`, index.countOn(key)));
     }
     return list;
   }
@@ -162,21 +139,10 @@ export class CupStatsVM {
 
   static bucketsForYear(offset: number): CupBucket[] {
     const year: number = new Date().getFullYear() + offset;
-    const encoded: string = CupStatsVM.raw();
+    const index: CupStatsIndex = CupStatsVM.index();
     const list: CupBucket[] = [];
     for (let month = 1; month <= 12; month++) {
-      const prefix: string = `${year}-${CupStatsVM.pad(month)}`;
-      let count: number = 0;
-      if (encoded.length > 0) {
-        const segments: string[] = encoded.split(';');
-        for (let index = 0; index < segments.length; index++) {
-          const pair: string[] = segments[index].split('=');
-          if (pair.length === 2 && pair[0].startsWith(prefix)) {
-            count += Number(pair[1]);
-          }
-        }
-      }
-      list.push(new CupBucket(month.toString(), count));
+      list.push(new CupBucket(month.toString(), index.countInMonth(year, month)));
     }
     return list;
   }

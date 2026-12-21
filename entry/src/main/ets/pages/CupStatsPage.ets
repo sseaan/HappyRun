@@ -30,27 +30,35 @@ export struct CupStatsPage {
   }
 
   refresh(): void {
-    this.total = CupStatsVM.totalCount();
+    let buckets: CupBucket[];
+    let periodLabel: string;
+    let barWidth: number = AppTheme.STAT_BAR_WIDTH;
     if (this.range === RANGE_WEEK) {
-      this.buckets = CupStatsVM.bucketsForWeek(this.periodOffset);
-      this.periodLabel = CupStatsVM.weekLabel(this.periodOffset);
-      this.barWidth = AppTheme.STAT_BAR_WIDTH;
+      buckets = CupStatsVM.bucketsForWeek(this.periodOffset);
+      periodLabel = CupStatsVM.weekLabel(this.periodOffset);
     } else if (this.range === RANGE_YEAR) {
-      this.buckets = CupStatsVM.bucketsForYear(this.periodOffset);
-      this.periodLabel = CupStatsVM.yearLabel(this.periodOffset);
-      this.barWidth = AppTheme.STAT_BAR_WIDTH;
+      buckets = CupStatsVM.bucketsForYear(this.periodOffset);
+      periodLabel = CupStatsVM.yearLabel(this.periodOffset);
     } else {
-      this.buckets = CupStatsVM.bucketsForMonth(this.periodOffset);
-      this.periodLabel = CupStatsVM.monthLabel(this.periodOffset);
-      this.barWidth = AppTheme.SPACE_XS + 2;
+      buckets = CupStatsVM.bucketsForMonth(this.periodOffset);
+      periodLabel = CupStatsVM.monthLabel(this.periodOffset);
+      barWidth = AppTheme.SPACE_XS + 2;
     }
-    this.periodTotal = CupStatsVM.totalOf(this.buckets);
-    this.maxCount = 1;
-    for (let index = 0; index < this.buckets.length; index++) {
-      if (this.buckets[index].count > this.maxCount) {
-        this.maxCount = this.buckets[index].count;
+    let maxCount: number = 1;
+    for (let index = 0; index < buckets.length; index++) {
+      const count: number = buckets[index].count;
+      if (count > maxCount) {
+        maxCount = count;
       }
     }
+    const periodTotal: number = CupStatsVM.totalOf(buckets);
+    const total: number = CupStatsVM.totalCount();
+    this.buckets = buckets;
+    this.periodLabel = periodLabel;
+    this.barWidth = barWidth;
+    this.periodTotal = periodTotal;
+    this.maxCount = maxCount;
+    this.total = total;
   }
 
   private selectRange(range: number): void {

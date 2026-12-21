@@ -25,7 +25,7 @@ function prepare() {
     files.push(target);
   }
   for (const name of models) copy(`viewmodels/${name}.ets`);
-  for (const name of ['app-config', 'device-info', 'device-state', 'device-params', 'run-control']) copy(`domain/${name}.ts`);
+  for (const name of ['app-config', 'bean', 'cup-stats', 'device-info', 'device-state', 'device-params', 'run-control']) copy(`domain/${name}.ts`);
   const compiler = process.env.TSC || 'tsc';
   const args = compiler === 'npx' ? ['--yes', '--package=typescript@5', 'tsc'] : [];
   execFileSync(compiler, [...args, '--target', 'es2020', '--module', 'commonjs', '--skipLibCheck', ...files],
@@ -41,6 +41,7 @@ try { prepare(); } catch (error) { cleanup(); throw error; }
 after(cleanup);
 const { WorkMode, PcmDeviceState: State, ConnectFailure, ConnectStage, PendingAction } = load('./domain/device-state');
 const { RunCommand } = load('./domain/run-control');
+const { BeanRules } = load('./domain/bean');
 const mode = WorkMode.EXTRACTION;
 const running = State.COLD_EXTRACTIONING;
 
@@ -56,6 +57,7 @@ function fixture(t) {
   const ram = new Map();
   global.AppStorage = { get: key => ram.get(key), setOrCreate: (key, value) => ram.set(key, value) };
   const commands = [], saved = [], lastDevices = [];
+  const cupStore = { value: null };
   let snapshot, lost, latest, session = 1, connected = true;
   latest = null;
   const link = {
@@ -86,8 +88,12 @@ function fixture(t) {
   };
   load('./services/device-service').DeviceService = device;
   load('./services/storage').StorageService = {
-    async saveParams(params) { saved.push(params); }, async saveCupStats() {}, async saveDevices() {},
-    async saveLastDevice(id) { lastDevices.push(id); }, async clearAll() { saved.length = 0; }
+    async saveParams(params) { saved.push(params); },
+    async saveCupStats(encoded) { cupStore.value = encoded; },
+    async loadCupStats() { return cupStore.value; },
+    async saveDevices() {},
+    async saveLastDevice(id) { lastDevices.push(id); },
+    async clearAll() { saved.length = 0; cupStore.value = null; }
   };
   const vm = Object.assign({}, ...models.map(name => load(`./viewmodels/${name}`)));
   const { DeviceListVM: list, DeviceKeys, ControlVM: control } = vm;
@@ -125,7 +131,7 @@ function fixture(t) {
   control.enterStandby();
   control.attachRealDevice();
   report(State.STANDBY);
-  return { ...vm, device, commands, saved, lastDevices, ram, select, report, deliver, drop, reconnect };
+  return { ...vm, device, commands, saved, lastDevices, cupStore, ram, select, report, deliver, drop, reconnect };
 }
 
 test('启动确认前立即停止，同一模式的停止指令不能丢失且只发一次', async t => {
@@ -567,4 +573,216 @@ test('重复完成帧、仅加热、报错、手动停止和断连后完成均�
   deliver({ state: State.COLD_EXTRACTION_COMPLETE, battery: 85, temperatureC: 25, errorCode: 0 });
   await reconnect();
   assert.equal(CupStatsVM.totalCount(), 1);
+});
+
+
+// 固定本地时间，供周/月/年桶与跨年、闰月用例使用。
+function freezeDate(t, year, monthIndex, day, hour) {
+  const RealDate = Date;
+  const now = new RealDate(year, monthIndex, day, hour === undefined ? 12 : hour).getTime();
+  global.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  };
+  t.after(() => { global.Date = RealDate; });
+}
+
+test('杯数周桶支持跨年周并正确汇总', async t => {
+  freezeDate(t, 2025, 0, 2);
+  const { CupStatsVM, cupStore } = fixture(t);
+  cupStore.value = '2024-12-30=1;2024-12-31=2;2025-01-01=3;2025-01-02=4;2025-01-05=5;2025-01-06=9';
+  await CupStatsVM.load();
+  const week = CupStatsVM.bucketsForWeek(0);
+  assert.deepEqual(week.map(b => b.label), ['12/30', '12/31', '1/1', '1/2', '1/3', '1/4', '1/5']);
+  assert.deepEqual(week.map(b => b.count), [1, 2, 3, 4, 0, 0, 5]);
+  assert.equal(CupStatsVM.weekLabel(0), '12/30 - 1/5');
+  assert.equal(CupStatsVM.totalOf(week), 15);
+  assert.equal(CupStatsVM.totalCount(), 24);
+});
+
+test('杯数月桶支持闰年 2 月并区分平年与年度汇总', async t => {
+  freezeDate(t, 2024, 1, 15);
+  const { CupStatsVM, cupStore } = fixture(t);
+  cupStore.value = '2023-02-28=6;2024-02-01=1;2024-02-29=4;2024-03-01=7;2025-02-28=8';
+  await CupStatsVM.load();
+  const leap = CupStatsVM.bucketsForMonth(0);
+  assert.equal(leap.length, 29);
+  assert.equal(leap[0].label, '1');
+  assert.equal(leap[0].count, 1);
+  assert.equal(leap[28].label, '29');
+  assert.equal(leap[28].count, 4);
+  assert.equal(CupStatsVM.monthLabel(0), '2024-02');
+  assert.equal(CupStatsVM.totalOf(leap), 5);
+  const nonLeap = CupStatsVM.bucketsForMonth(-12);
+  assert.equal(nonLeap.length, 28);
+  assert.equal(nonLeap[27].label, '28');
+  assert.equal(nonLeap[27].count, 6);
+  assert.equal(CupStatsVM.monthLabel(-12), '2023-02');
+  const year = CupStatsVM.bucketsForYear(0);
+  assert.equal(year.length, 12);
+  assert.equal(year[1].count, 5);
+  assert.equal(year[2].count, 7);
+  assert.equal(CupStatsVM.totalOf(year), 12);
+  assert.equal(CupStatsVM.yearLabel(0), '2024');
+});
+
+test('杯数按天累积、清除后重载不恢复旧数据', async t => {
+  freezeDate(t, 2025, 0, 2);
+  const { CupStatsVM, SettingVM, cupStore, ram } = fixture(t);
+  cupStore.value = '2024-12-31=2;2025-01-02=3';
+  await CupStatsVM.load();
+  assert.equal(CupStatsVM.totalCount(), 5);
+  CupStatsVM.recordCompletedRun(WorkMode.HOT_WATER);
+  await flush();
+  assert.equal(CupStatsVM.totalCount(), 5);
+  CupStatsVM.recordCompletedRun(WorkMode.EXTRACTION);
+  await flush();
+  assert.equal(CupStatsVM.totalCount(), 6);
+  assert.equal(cupStore.value, '2024-12-31=2;2025-01-02=4');
+  assert.equal(CupStatsVM.bucketsForWeek(0)[3].count, 4);
+  await SettingVM.clearAll();
+  assert.equal(CupStatsVM.totalCount(), 0);
+  assert.equal(cupStore.value, null);
+  assert.equal(ram.get('cupStatsData'), '');
+  await CupStatsVM.load();
+  assert.equal(CupStatsVM.totalCount(), 0);
+  assert.equal(CupStatsVM.totalOf(CupStatsVM.bucketsForMonth(0)), 0);
+  CupStatsVM.recordCompletedRun(WorkMode.HOT_EXTRACTION);
+  await flush();
+  assert.equal(cupStore.value, '2025-01-02=1');
+  await CupStatsVM.load();
+  assert.equal(CupStatsVM.totalCount(), 1);
+});
+
+test('同版本重复查询只解析一次，数据变化后缓存失效', async t => {
+  freezeDate(t, 2024, 1, 15);
+  const { CupStatsVM, SettingVM, cupStore, ram } = fixture(t);
+  const { CupStatsCodec } = load('./domain/cup-stats');
+  const originalParse = CupStatsCodec.parse;
+  let parses = 0;
+  CupStatsCodec.parse = function (encoded) {
+    parses++;
+    return originalParse.call(CupStatsCodec, encoded);
+  };
+  t.after(() => { CupStatsCodec.parse = originalParse; });
+  cupStore.value = '2024-02-01=1;2024-02-29=2;2023-02-28=3;2024-03-01=4';
+  await CupStatsVM.load();
+  assert.equal(parses, 0);
+  assert.equal(CupStatsVM.totalCount(), 10);
+  assert.equal(parses, 1);
+  const month = CupStatsVM.bucketsForMonth(0);
+  const week = CupStatsVM.bucketsForWeek(0);
+  const year = CupStatsVM.bucketsForYear(0);
+  const prevMonth = CupStatsVM.bucketsForMonth(-12);
+  assert.equal(CupStatsVM.totalOf(month), 3);
+  assert.equal(CupStatsVM.totalOf(prevMonth), 3);
+  assert.equal(year[2].count, 4);
+  assert.equal(week.length, 7);
+  assert.equal(parses, 1);
+  ram.set('cupStatsData', '2024-02-29=5');
+  assert.equal(CupStatsVM.totalCount(), 5);
+  assert.equal(parses, 2);
+  assert.equal(CupStatsVM.bucketsForMonth(0)[28].count, 5);
+  assert.equal(parses, 2);
+  CupStatsVM.recordCompletedRun(WorkMode.EXTRACTION);
+  await flush();
+  assert.equal(CupStatsVM.totalCount(), 6);
+  assert.equal(parses, 3);
+  assert.equal(CupStatsVM.bucketsForMonth(0)[14].count, 1);
+  assert.equal(parses, 3);
+  await SettingVM.clearAll();
+  assert.equal(CupStatsVM.totalCount(), 0);
+  assert.equal(parses, 4);
+});
+
+test('计杯后同步刷新复用新索引，不重复解析', async t => {
+  freezeDate(t, 2024, 1, 15);
+  const { CupStatsVM, ram } = fixture(t);
+  const { CupStatsCodec } = load('./domain/cup-stats');
+  const originalParse = CupStatsCodec.parse;
+  let parses = 0;
+  CupStatsCodec.parse = function (encoded) {
+    parses++;
+    return originalParse.call(CupStatsCodec, encoded);
+  };
+  t.after(() => { CupStatsCodec.parse = originalParse; });
+  assert.equal(CupStatsVM.totalCount(), 0);
+  assert.equal(parses, 1);
+  let watched = 0;
+  global.AppStorage = {
+    get: key => ram.get(key),
+    setOrCreate: (key, value) => {
+      ram.set(key, value);
+      if (key === 'cupStatsData') {
+        watched++;
+        CupStatsVM.totalCount();
+      }
+    }
+  };
+  CupStatsVM.recordCompletedRun(WorkMode.EXTRACTION);
+  await flush();
+  assert.equal(watched, 1);
+  assert.equal(parses, 2);
+  assert.equal(CupStatsVM.totalCount(), 1);
+  assert.equal(parses, 2);
+});
+
+test('杯数周桶在纽约夏令时切换周仍逐日连续', async t => {
+  const previousTz = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  t.after(() => {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  });
+  freezeDate(t, 2025, 2, 5);
+  const { CupStatsVM, cupStore } = fixture(t);
+  cupStore.value = '2025-03-03=1;2025-03-04=2;2025-03-05=3;2025-03-06=4;2025-03-07=5;2025-03-08=6;2025-03-09=7';
+  await CupStatsVM.load();
+  const week = CupStatsVM.bucketsForWeek(0);
+  assert.deepEqual(week.map(b => b.label), ['3/3', '3/4', '3/5', '3/6', '3/7', '3/8', '3/9']);
+  assert.deepEqual(week.map(b => b.count), [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(CupStatsVM.weekLabel(0), '3/3 - 3/9');
+});
+
+test('BeanRules.parseDate 拒绝不存在的自然日并保持有效历史日期', t => {
+  assert.equal(BeanRules.parseDate('2025-02-30'), null);
+  assert.equal(BeanRules.parseDate('2025-02-29'), null);
+  assert.equal(BeanRules.parseDate('2025-04-31'), null);
+  assert.equal(BeanRules.parseDate('2025-06-31'), null);
+  assert.equal(BeanRules.parseDate('2025-00-10'), null);
+  assert.equal(BeanRules.parseDate('2025-13-01'), null);
+  assert.equal(BeanRules.parseDate('2025-01-00'), null);
+  assert.equal(BeanRules.parseDate('2025-01-32'), null);
+  assert.equal(BeanRules.parseDate('2025-1-01'), null);
+  assert.equal(BeanRules.parseDate('2025-01-01x'), null);
+  assert.equal(BeanRules.parseDate('2025- 1-01'), null);
+  assert.equal(BeanRules.parseDate('abcd-01-01'), null);
+  const leap = BeanRules.parseDate('2024-02-29');
+  assert.ok(leap !== null);
+  assert.deepEqual(BeanRules.dateParts('2024-02-29'), [2024, 2, 29]);
+  assert.deepEqual(BeanRules.dateParts('2026-01-01'), [2026, 1, 1]);
+  assert.equal(BeanRules.ageDays('2024-02-29', new Date(2024, 2, 1)), 1);
+  assert.equal(BeanRules.ageDays('2025-02-30', new Date(2025, 2, 5)), 0);
+});
+
+test('BeanRules.dayDiff 在纽约夏令时按自然日计算', t => {
+  const previousTz = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  t.after(() => {
+    if (previousTz === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTz;
+  });
+  const springFrom = new Date(2025, 2, 9, 0, 30);
+  const springTo = new Date(2025, 2, 10, 0, 30);
+  assert.equal(springFrom.getTimezoneOffset(), 300);
+  assert.equal(springTo.getTimezoneOffset(), 240);
+  assert.equal(BeanRules.dayDiff(springFrom, springTo), 1);
+  assert.equal(BeanRules.dayDiff(new Date(2025, 2, 9, 23, 30), new Date(2025, 2, 10, 0, 30)), 1);
+  const fallFrom = new Date(2025, 10, 2, 0, 30);
+  const fallTo = new Date(2025, 10, 3, 0, 30);
+  assert.equal(fallFrom.getTimezoneOffset(), 240);
+  assert.equal(fallTo.getTimezoneOffset(), 300);
+  assert.equal(BeanRules.dayDiff(fallFrom, fallTo), 1);
+  assert.equal(BeanRules.dayDiff(springTo, springFrom), -1);
+  assert.equal(BeanRules.ageDays('2025-03-09', new Date(2025, 2, 10)), 1);
 });

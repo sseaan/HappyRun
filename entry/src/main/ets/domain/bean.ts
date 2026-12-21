@@ -53,6 +53,46 @@ export enum BeanStage {
 }
 
 /**
+ * 库存用量统一按 1e-6 克刻度计算，供 LibraryVM 扣减/退还与表单预览共用。
+ * 保持原有四舍五入到刻度的数学规则，非法值行为与之前的 VM 私有实现一致。
+ */
+export class BeanAmount {
+  static readonly SCALE: number = 1000000;
+
+  private static scaled(value: number): number {
+    return Math.round(value * BeanAmount.SCALE);
+  }
+
+  static isPositive(value: number): boolean {
+    return Number.isFinite(value) && value > 0 && BeanAmount.scaled(value) > 0;
+  }
+
+  static compare(left: number, right: number): number {
+    const scaledLeft: number = BeanAmount.scaled(left);
+    const scaledRight: number = BeanAmount.scaled(right);
+    if (scaledLeft < scaledRight) {
+      return -1;
+    }
+    if (scaledLeft > scaledRight) {
+      return 1;
+    }
+    return 0;
+  }
+
+  static subtract(left: number, right: number): number {
+    const result: number = (BeanAmount.scaled(left) - BeanAmount.scaled(right)) /
+      BeanAmount.SCALE;
+    return result === 0 ? 0 : result;
+  }
+
+  static add(left: number, right: number): number {
+    const result: number = (BeanAmount.scaled(left) + BeanAmount.scaled(right)) /
+      BeanAmount.SCALE;
+    return result === 0 ? 0 : result;
+  }
+}
+
+/**
  * 一支豆子的完整记录。
  *
  * 时间字段用 `YYYY-MM-DD` 字符串保存：跨进程持久化时不受时区影响，
@@ -230,31 +270,26 @@ export class BeanRules {
     return `${year}-${BeanRules.pad(month)}-${BeanRules.pad(day)}`;
   }
 
-  /** 解析 `YYYY-MM-DD`；非法值返回 null。 */
+  /** 解析 `YYYY-MM-DD`；格式或自然日非法（如 2025-02-30）返回 null。 */
   static parseDate(text: string): Date | null {
-    if (text.length !== 10) {
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(text)) {
       return null;
     }
     const parts: string[] = text.split('-');
-    if (parts.length !== 3) {
-      return null;
-    }
     const year: number = Number(parts[0]);
     const month: number = Number(parts[1]);
     const day: number = Number(parts[2]);
-    if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) {
+    const date: Date = new Date(year, month - 1, day);
+    if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
       return null;
     }
-    if (month < 1 || month > 12 || day < 1 || day > 31) {
-      return null;
-    }
-    return new Date(year, month - 1, day);
+    return date;
   }
 
-  /** 相差的自然日（按本地零点对齐，to 晚于 from 时为正）。 */
+  /** 相差的自然日（取本地年月日后按 UTC 日序计算，不受夏令时影响）。 */
   static dayDiff(from: Date, to: Date): number {
-    const start: number = new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime();
-    const end: number = new Date(to.getFullYear(), to.getMonth(), to.getDate()).getTime();
+    const start: number = Date.UTC(from.getFullYear(), from.getMonth(), from.getDate());
+    const end: number = Date.UTC(to.getFullYear(), to.getMonth(), to.getDate());
     return Math.floor((end - start) / 86400000);
   }
 
