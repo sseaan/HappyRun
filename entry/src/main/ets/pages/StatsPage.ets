@@ -3,6 +3,7 @@ import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { BeanRules } from '../domain/bean';
 import { CoffeeCategory, CoffeeLimits, CoffeeLog, CoffeeLogRules, DrinkTemperature, IntakeTotals, VolumeUnit } from '../domain/coffee-log';
 import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
+import { CoffeeLogDaySummary } from '../domain/coffee-log-index';
 import { StickerImageService } from '../services/sticker-image';
 import { CapsuleFill, GlassCapsule } from '../components/GlassCapsule';
 
@@ -27,6 +28,77 @@ const DAY_FIRST_CUP: number = 4;
 const DAY_LAST_CUP: number = 5;
 
 /**
+ * 单个 @State 月份快照：封装显示月份、月历格与每日 key / daySummary，
+ * 换月或记录版本变化时整体替换，选日与切换列表作用域直接复用。
+ */
+class StatsMonthSnapshot {
+  readonly year: number;
+  readonly month: number;
+  readonly days: number;
+  readonly rows: number;
+  readonly cells: number[];
+  readonly keys: string[];
+  readonly summaries: CoffeeLogDaySummary[];
+
+  constructor(year: number, month: number, days: number, rows: number, cells: number[],
+    keys: string[], summaries: CoffeeLogDaySummary[]) {
+    this.year = year;
+    this.month = month;
+    this.days = days;
+    this.rows = rows;
+    this.cells = cells;
+    this.keys = keys;
+    this.summaries = summaries;
+  }
+
+  static empty(): StatsMonthSnapshot {
+    return new StatsMonthSnapshot(0, 1, 0, 0, [], [], []);
+  }
+
+  monthKey(): string {
+    return `${this.year}-${this.month}`;
+  }
+
+  keyOf(day: number): string {
+    return day >= 1 && day <= this.keys.length ? this.keys[day - 1] : '';
+  }
+
+  summaryForDate(date: string): CoffeeLogDaySummary | null {
+    for (let index = 0; index < this.keys.length; index++) {
+      if (this.keys[index] === date) {
+        return this.summaries[index];
+      }
+    }
+    return null;
+  }
+
+  summaryOfDay(day: number): CoffeeLogDaySummary | null {
+    return day >= 1 && day <= this.summaries.length ? this.summaries[day - 1] : null;
+  }
+
+  hasLog(day: number): boolean {
+    const summary: CoffeeLogDaySummary | null = this.summaryOfDay(day);
+    return summary !== null && summary.totals.count > 0;
+  }
+
+  stickerUri(day: number): string {
+    const summary: CoffeeLogDaySummary | null = this.summaryOfDay(day);
+    if (summary === null || summary.sticker === null) {
+      return '';
+    }
+    return summary.sticker.imageUri;
+  }
+
+  stickerScale(day: number): number {
+    const summary: CoffeeLogDaySummary | null = this.summaryOfDay(day);
+    if (summary === null || summary.sticker === null) {
+      return 1;
+    }
+    return summary.sticker.imageScale;
+  }
+}
+
+/**
  * 记录根页（咖啡摄入日历）。
  *
  * 月历 + 咖啡记录 + 当日摄入卡：咖啡因 / 糖 / 热量来自用户手动记录的
@@ -49,12 +121,10 @@ export struct StatsPage {
   @State private dayStatsExpanded: boolean = false;
   @State private firstCup: string = '';
   @State private lastCup: string = '';
-  /** 日志增删后翻转，强制重建页面内容，避免同 key 子树复用旧值。 */
-  @State private pageEpoch: boolean = false;
+  /** 当前显示月份快照：换月/记录版本变化时整体替换（@State 触发标题与日历刷新）。 */
+  @State private monthSnapshot: StatsMonthSnapshot = StatsMonthSnapshot.empty();
   @State private detailVisible: boolean = false;
   @State private detailLog: CoffeeLog = new CoffeeLog('', '', '', '', 0, 0, 0, 0, '', '', -1, 0, 0, 0, 0, 0, '', false, '', 1);
-  /** 每天最新一条带照片贴纸的记录（月历格子叠加用）；随 syncState 重建。 */
-  private dayStickers: Map<string, CoffeeLog> = new Map();
   /** 正在删除的记录 id：防止重复提交，离页后不再改界面。 */
   private deletingLogId: string = '';
   private left: boolean = false;
@@ -64,7 +134,7 @@ export struct StatsPage {
     if (this.selectedDate.length === 0) {
       this.selectedDate = CoffeeLogVM.today();
     }
-    this.syncState();
+    this.syncAll();
   }
 
   aboutToDisappear(): void {
@@ -72,81 +142,70 @@ export struct StatsPage {
   }
 
   onLogsChanged(): void {
-    this.syncState();
-    this.pageEpoch = !this.pageEpoch;
+    this.syncAll();
   }
 
-  private syncState(): void {
+  /** 记录数据版本变化 / 换月：日历快照、选中日汇总与列表按需各刷新一次。 */
+  private syncAll(): void {
+    this.refreshCalendar();
+    this.refreshSelectedSummary();
+    this.refreshRecords();
+  }
+
+  /**
+   * 重建当前显示月份的月份快照：每天只调用一次 daySummary 并缓存进快照，
+   * 选日、切换列表作用域不重新调用，也不读取全量历史记录。
+   */
+  private refreshCalendar(): void {
+    const first: Date = this.monthFirst();
+    const year: number = first.getFullYear();
+    const month: number = first.getMonth() + 1;
+    const days: number = new Date(year, month, 0).getDate();
+    const leading: number = first.getDay();
+    const rows: number = Math.ceil((leading + days) / 7);
+    const cells: number[] = [];
+    for (let index = 0; index < rows * 7; index++) {
+      if (index < leading || index >= leading + days) {
+        cells.push(0);
+      } else {
+        cells.push(index - leading + 1);
+      }
+    }
+    const keys: string[] = [];
+    const summaries: CoffeeLogDaySummary[] = [];
+    for (let day = 1; day <= days; day++) {
+      const key: string = BeanRules.makeDateKey(year, month, day);
+      keys.push(key);
+      summaries.push(CoffeeLogVM.daySummary(key));
+    }
+    this.monthSnapshot = new StatsMonthSnapshot(year, month, days, rows, cells, keys, summaries);
+  }
+
+  private refreshSelectedSummary(): void {
     this.cardDate = this.selectedDate;
-    this.totals = CoffeeLogVM.totalForDate(this.cardDate);
+    let summary: CoffeeLogDaySummary | null =
+      this.monthSnapshot.summaryForDate(this.selectedDate);
+    if (summary === null) {
+      summary = CoffeeLogVM.daySummary(this.selectedDate);
+    }
+    this.totals = summary.totals;
+    this.firstCup = summary.firstCup;
+    this.lastCup = summary.lastCup;
+  }
+
+  private refreshRecords(): void {
     this.records = this.listScope === LIST_SCOPE_DAY
       ? CoffeeLogVM.forDate(this.selectedDate)
       : CoffeeLogVM.between(this.monthRangeStart(), this.monthRangeEnd());
-    this.syncStickers();
-    this.syncCupTimes();
-  }
-
-  /** 按日期缓存贴纸（只取当天最晚的一条），避免月历每格重复解码全量记录。 */
-  private syncStickers(): void {
-    const map: Map<string, CoffeeLog> = new Map();
-    const all: CoffeeLog[] = CoffeeLogVM.logs();
-    for (let index = 0; index < all.length; index++) {
-      const log: CoffeeLog = all[index];
-      if (log.imageUri.length === 0) {
-        continue;
-      }
-      const existing: CoffeeLog | undefined = map.get(log.date);
-      if (existing === undefined || log.time > existing.time) {
-        map.set(log.date, log);
-      }
-    }
-    this.dayStickers = map;
-  }
-
-  private daySticker(day: number): CoffeeLog | null {
-    const log: CoffeeLog | undefined = this.dayStickers.get(this.dayKey(day));
-    return log === undefined ? null : log;
-  }
-
-  private dayStickerUri(day: number): string {
-    const log: CoffeeLog | null = this.daySticker(day);
-    return log === null ? '' : log.imageUri;
-  }
-
-  private dayStickerScale(day: number): number {
-    const log: CoffeeLog | null = this.daySticker(day);
-    return log === null ? 1 : log.imageScale;
   }
 
   private monthRangeStart(): string {
-    const first: Date = this.monthFirst();
-    return BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, 1);
+    return BeanRules.makeDateKey(this.monthSnapshot.year, this.monthSnapshot.month, 1);
   }
 
   private monthRangeEnd(): string {
-    const first: Date = this.monthFirst();
-    return BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, this.monthDays());
-  }
-
-  /** 首杯 / 末杯取卡片日期当天有时间的记录（`HH:mm`，可直接比字符串）。 */
-  private syncCupTimes(): void {
-    const logs: CoffeeLog[] = CoffeeLogVM.forDate(this.cardDate);
-    let first: string = '';
-    let last: string = '';
-    for (let index = 0; index < logs.length; index++) {
-      const time: string = logs[index].time;
-      if (time.length === 0) {
-        continue;
-      }
-      if (first.length === 0 || time < first) {
-        first = time;
-      }
-      if (last.length === 0 || time > last) {
-        last = time;
-      }
-    }
-    this.firstCup = first;
-    this.lastCup = last;
+    return BeanRules.makeDateKey(this.monthSnapshot.year, this.monthSnapshot.month,
+      this.monthSnapshot.days);
   }
 
   private topInset(): number {
@@ -161,73 +220,56 @@ export struct StatsPage {
     return new Date(now.getFullYear(), now.getMonth() + this.monthOffset, 1);
   }
 
-  private monthNumber(): number {
-    return this.monthFirst().getMonth() + 1;
-  }
-
-  private monthYear(): number {
-    return this.monthFirst().getFullYear();
-  }
-
-  private monthDays(): number {
-    const first: Date = this.monthFirst();
-    return new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-  }
-
-  private monthRows(): number {
-    return Math.ceil((this.monthFirst().getDay() + this.monthDays()) / 7);
-  }
-
   private calendarHeight(): number {
-    const rows: number = this.monthRows();
+    const rows: number = this.monthSnapshot.rows;
     return rows * AppTheme.CALENDAR_CELL_HEIGHT + (rows - 1) * AppTheme.SPACE_SM;
   }
 
-  /** 前置空格 + 本月日期 + 尾部空格（0 表示空格）。 */
-  private calendarCells(): number[] {
-    const leading: number = this.monthFirst().getDay();
-    const days: number = this.monthDays();
-    const total: number = this.monthRows() * 7;
-    const cells: number[] = [];
-    for (let index = 0; index < total; index++) {
-      if (index < leading || index >= leading + days) {
-        cells.push(0);
-      } else {
-        cells.push(index - leading + 1);
-      }
-    }
-    return cells;
-  }
-
   private dayKey(day: number): string {
-    const first: Date = this.monthFirst();
-    return BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, day);
+    return this.monthSnapshot.keyOf(day);
   }
 
   private shiftMonth(delta: number): void {
     this.monthOffset += delta;
     const first: Date = this.monthFirst();
     this.selectedDate = BeanRules.makeDateKey(first.getFullYear(), first.getMonth() + 1, 1);
-    this.syncState();
+    this.syncAll();
+  }
+
+  /** 当前自然月键；用于判断跨月后“回今天”是否需要重建月份快照。 */
+  private currentMonthKey(): string {
+    const now: Date = new Date();
+    return `${now.getFullYear()}-${now.getMonth() + 1}`;
   }
 
   /** 「全月 / 今天」胶囊：全月是选中态，点一下切到单日列表，再点回全月。 */
   private toggleListScope(): void {
     if (this.listScope === LIST_SCOPE_MONTH) {
       this.listScope = LIST_SCOPE_DAY;
+      // 即使 monthOffset 仍为 0，跨月后原快照也可能是上个月，必须重建。
+      const monthChanged: boolean =
+        this.monthSnapshot.monthKey() !== this.currentMonthKey();
       this.monthOffset = 0;
       this.selectedDate = CoffeeLogVM.today();
-    } else {
-      this.listScope = LIST_SCOPE_MONTH;
+      if (monthChanged) {
+        this.refreshCalendar();
+      }
+      this.refreshSelectedSummary();
+      this.refreshRecords();
+      return;
     }
-    this.syncState();
+    this.listScope = LIST_SCOPE_MONTH;
+    // 选中日期与日历不变，只刷新列表作用域。
+    this.refreshRecords();
   }
 
   private selectDay(day: number): void {
     this.selectedDate = this.dayKey(day);
     // 点日历某天：下方记录列表跟着切到那一天。
     this.listScope = LIST_SCOPE_DAY;
-    this.syncState();
+    // 日历不重建；复用当前月份缓存的 daySummary，仅刷新列表与选中日汇总。
+    this.refreshSelectedSummary();
+    this.refreshRecords();
   }
 
   private cardTitle(): Resource {
@@ -461,11 +503,11 @@ export struct StatsPage {
   pageHeader() {
     Row({ space: AppTheme.SPACE_SM }) {
       Column({ space: 0 }) {
-        Text($r('app.string.statsMonthNumber', this.monthNumber()))
+        Text($r('app.string.statsMonthNumber', this.monthSnapshot.month))
           .fontSize(AppTheme.FONT_HERO)
           .fontWeight(AppTheme.WEIGHT_BOLD)
           .fontColor(AppTheme.TEXT_PRIMARY)
-        Text($r('app.string.statsYearLabel', this.monthYear()))
+        Text($r('app.string.statsYearLabel', this.monthSnapshot.year))
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.TEXT_TERTIARY)
       }
@@ -481,7 +523,7 @@ export struct StatsPage {
           .onClick(() => {
             this.shiftMonth(-1);
           })
-        Text($r('app.string.statsMonthNumber', this.monthNumber()))
+        Text($r('app.string.statsMonthNumber', this.monthSnapshot.month))
           .fontSize(AppTheme.FONT_TITLE)
           .fontWeight(AppTheme.WEIGHT_MEDIUM)
           .fontColor(AppTheme.TEXT_PRIMARY)
@@ -550,7 +592,7 @@ export struct StatsPage {
           .fontWeight(this.selectedDate === this.dayKey(day) ? AppTheme.WEIGHT_MEDIUM : AppTheme.WEIGHT_REGULAR)
           .fontColor(this.selectedDate === this.dayKey(day) ? AppTheme.ON_ACCENT :
             (this.dayKey(day) === CoffeeLogVM.today() ? AppTheme.ACCENT : AppTheme.TEXT_PRIMARY))
-        if (CoffeeLogVM.hasLog(this.dayKey(day))) {
+        if (this.monthSnapshot.hasLog(day)) {
           Row()
             .width(4)
             .height(4)
@@ -560,10 +602,10 @@ export struct StatsPage {
       }
       .alignItems(HorizontalAlign.Center)
 
-      if (this.dayStickerUri(day).length > 0) {
-        Image(this.dayStickerUri(day))
-          .width(AppTheme.CALENDAR_CELL_HEIGHT * this.dayStickerScale(day))
-          .height(AppTheme.CALENDAR_CELL_HEIGHT * this.dayStickerScale(day))
+      if (this.monthSnapshot.stickerUri(day).length > 0) {
+        Image(this.monthSnapshot.stickerUri(day))
+          .width(AppTheme.CALENDAR_CELL_HEIGHT * this.monthSnapshot.stickerScale(day))
+          .height(AppTheme.CALENDAR_CELL_HEIGHT * this.monthSnapshot.stickerScale(day))
           .objectFit(ImageFit.Contain)
           .hitTestBehavior(HitTestMode.None)
           .accessibilityText($r('app.string.coffeeLogPhotoSection'))
@@ -583,13 +625,14 @@ export struct StatsPage {
     Column({ space: AppTheme.SPACE_MD }) {
       this.weekHeader()
       Grid() {
-        ForEach(this.calendarCells(), (cell: number, index: number) => {
+        ForEach(this.monthSnapshot.cells, (cell: number, index: number) => {
           GridItem() {
             if (cell > 0) {
               this.dayCell(cell)
             }
           }
-        }, (cell: number, index: number) => `${this.monthYear()}-${this.monthNumber()}-${index}`)
+        }, (cell: number, index: number) =>
+          `${this.monthSnapshot.monthKey()}-${this.logRevision}-${index}`)
       }
       .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr 1fr')
       .columnsGap(AppTheme.SPACE_SM)
@@ -1244,7 +1287,8 @@ export struct StatsPage {
         } else {
           ForEach(this.records, (log: CoffeeLog) => {
             this.logRow(log)
-          }, (log: CoffeeLog) => log.id)
+          }, (log: CoffeeLog) =>
+            `${this.listScope}-${this.logRevision}-${log.id}`)
         }
       }
       .width('100%')
@@ -1265,11 +1309,7 @@ export struct StatsPage {
 
   build() {
     Stack() {
-      if (this.pageEpoch) {
-        this.pageContent()
-      } else {
-        this.pageContent()
-      }
+      this.pageContent()
     }
     .width('100%')
     .height('100%')

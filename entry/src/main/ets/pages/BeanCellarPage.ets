@@ -2,6 +2,7 @@ import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme, alphaColor } from '../common/AppTheme';
 import { GlassCapsule } from '../components/GlassCapsule';
 import { Bean, BeanRules, BeanStage, RoastLevel } from '../domain/bean';
+import { BeanCatalog, BeanVersionIndex } from '../domain/bean-catalog';
 import { BeanVM } from '../viewmodels/BeanVM';
 import { BeanImageService } from '../services/bean-image';
 
@@ -15,13 +16,15 @@ const SEGMENT_RADIUS: number = SEGMENT_HEIGHT / 2;
 /** 叠放 -> 展开所需的手指滚动距离（vp）；页面底部同时预留同等行程。 */
 const STACK_EXPAND_DISTANCE: number = 160;
 
-const SORT_RECENT: number = 0;
-const SORT_ROAST_DATE: number = 1;
-const SORT_REMAINING: number = 2;
-
 const FILTER_OPENED: number = 0;
 const FILTER_COMPOSITION: number = 1;
 const FILTER_ROAST: number = 2;
+
+/** 当前本地自然日零点，供熟成计算复用同一个日期实例。 */
+function localToday(): Date {
+  const now: Date = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
 
 /** 堆叠卡片的位移动画承载层：@Prop 变化会重新布局，配合 animateTo 产生展开动画。 */
 @Component
@@ -56,21 +59,24 @@ struct StackOffsetCard {
  */
 @Component
 export struct BeanCellarPage {
-  @StorageProp('beanData') @Watch('syncBeans') beanData: string = '';
   @StorageProp('beanRevision') @Watch('onBeanRevision') beanRevision: number = 0;
   @StorageProp('safeAreaTopPx') safeAreaTopPx: number = 0;
   @State private viewMode: number = VIEW_SHELF;
-  @State private sortMode: number = SORT_RECENT;
+  @State private sortMode: number = BeanCatalog.SORT_RECENT;
   @State private filterOpened: number = 0;
   @State private filterComposition: number = 0;
   @State private filterRoast: number = 0;
   @State private beans: Bean[] = [];
   @State private allBeans: Bean[] = [];
-  @State private pageEpoch: boolean = false;
+  @State private dayKey: string = BeanRules.todayKey();
   @State private stackProgress: number = 0;
   @State private stackAnimating: boolean = false;
+  private today: Date = localToday();
+  private versionIndex: BeanVersionIndex = new BeanVersionIndex();
   private stackSnapping: boolean = false;
   private lastStackOffset: number = -1;
+  private syncedRaw: string = '';
+  private hasSynced: boolean = false;
   private pageScroller: Scroller = new Scroller();
   private deleting: boolean = false;
   private disposed: boolean = false;
@@ -84,63 +90,54 @@ export struct BeanCellarPage {
     this.disposed = true;
   }
 
+  /** 仅保留版本监听作为刷新信号；数据与版本同变时只同步/解码一次。 */
   onBeanRevision(): void {
     this.syncBeans();
-    this.pageEpoch = !this.pageEpoch;
   }
 
+  /** 跨日时更新日期实例与 dayKey；卡片键含日期，熟成阶段/天数随日期重新渲染。 */
+  private refreshDay(): void {
+    const today: Date = localToday();
+    const key: string = BeanRules.makeDateKey(today.getFullYear(), today.getMonth() + 1,
+      today.getDate());
+    if (key !== this.dayKey) {
+      this.today = today;
+      this.dayKey = key;
+    }
+  }
+
+  /** 熟成计算统一复用 refreshDay 维护的日期实例，渲染期间不重复解析/取时间。 */
+  private todayDate(): Date {
+    return this.today;
+  }
+
+  /**
+   * 同步豆仓数据：可见性、删除、版本变化都走同一入口。
+   * 原文未变化时直接返回，不重复解码/排序，也不触发卡片重建。
+   */
   syncBeans(): void {
+    this.refreshDay();
+    const raw: string = BeanVM.rawData();
+    if (this.hasSynced && raw === this.syncedRaw) {
+      return;
+    }
+    this.hasSynced = true;
+    this.syncedRaw = raw;
     this.allBeans = BeanVM.beans();
+    this.versionIndex.update(raw, this.allBeans);
     this.applyFilters();
   }
 
-  private matches(bean: Bean): boolean {
-    if (this.filterOpened === 1 && !bean.storageOpened) {
-      return false;
-    }
-    if (this.filterOpened === 2 && bean.storageOpened) {
-      return false;
-    }
-    if (this.filterComposition === 1 && bean.composition !== 0) {
-      return false;
-    }
-    if (this.filterComposition === 2 && bean.composition !== 1) {
-      return false;
-    }
-    if (this.filterRoast > 0 && bean.roast !== this.filterRoast - 1) {
-      return false;
-    }
-    return true;
-  }
-
   private applyFilters(): void {
-    const result: Bean[] = [];
-    for (let index = 0; index < this.allBeans.length; index++) {
-      if (this.matches(this.allBeans[index])) {
-        result.push(this.allBeans[index]);
-      }
-    }
-    result.sort((a: Bean, b: Bean) => {
-      if (this.sortMode === SORT_ROAST_DATE) {
-        return b.roastDate.localeCompare(a.roastDate);
-      }
-      if (this.sortMode === SORT_REMAINING) {
-        return BeanRules.remainOf(b) - BeanRules.remainOf(a);
-      }
-      const left: number = Number(a.id);
-      const right: number = Number(b.id);
-      if (!Number.isNaN(left) && !Number.isNaN(right)) {
-        return right - left;
-      }
-      return b.id.localeCompare(a.id);
-    });
-    this.beans = result;
+    this.beans = BeanCatalog.select(this.allBeans, this.sortMode, this.filterOpened,
+      this.filterComposition, this.filterRoast);
   }
 
   private selectView(mode: number): void {
     if (this.viewMode === mode) {
       return;
     }
+    this.refreshDay();
     // 选中滑块与两个视图的交叉淡入跟随同一次 220ms 过渡。
     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, () => {
       this.viewMode = mode;
@@ -166,8 +163,7 @@ export struct BeanCellarPage {
 
   private stackStep(): number {
     const expandedStep: number = AppTheme.BEAN_CARD_HEIGHT + AppTheme.SPACE_MD;
-    return AppTheme.BEAN_CARD_STEP
-      + (expandedStep - AppTheme.BEAN_CARD_STEP) * this.stackProgress;
+    return BeanCatalog.stackStepAt(this.stackProgress, AppTheme.BEAN_CARD_STEP, expandedStep);
   }
 
   private stackHeight(): number {
@@ -189,8 +185,8 @@ export struct BeanCellarPage {
     if (Math.abs(delta) < 0.01) {
       return;
     }
-    const next: number = Math.max(0, Math.min(1,
-      this.stackProgress + delta / STACK_EXPAND_DISTANCE));
+    const next: number = BeanCatalog.nextStackProgress(this.stackProgress, delta,
+      STACK_EXPAND_DISTANCE);
     if (Math.abs(next - this.stackProgress) > 0.0005) {
       this.stackProgress = next;
     }
@@ -217,10 +213,11 @@ export struct BeanCellarPage {
   }
 
   private onPageScrollStop(): void {
+    this.refreshDay();
     if (this.viewMode !== VIEW_STACK || this.stackSnapping) {
       return;
     }
-    this.animateStackProgress(this.stackProgress >= 0.5 ? 1 : 0);
+    this.animateStackProgress(BeanCatalog.stackSnapTarget(this.stackProgress));
   }
 
   private toggleStack(): void {
@@ -228,22 +225,37 @@ export struct BeanCellarPage {
   }
 
   private selectSort(mode: number): void {
+    if (this.sortMode === mode) {
+      return;
+    }
     this.sortMode = mode;
     this.applyFilters();
   }
 
   private selectFilter(kind: number, value: number): void {
     if (kind === FILTER_OPENED) {
+      if (this.filterOpened === value) {
+        return;
+      }
       this.filterOpened = value;
     } else if (kind === FILTER_COMPOSITION) {
+      if (this.filterComposition === value) {
+        return;
+      }
       this.filterComposition = value;
     } else {
+      if (this.filterRoast === value) {
+        return;
+      }
       this.filterRoast = value;
     }
     this.applyFilters();
   }
 
   private clearFilters(): void {
+    if (this.filterOpened === 0 && this.filterComposition === 0 && this.filterRoast === 0) {
+      return;
+    }
     this.filterOpened = 0;
     this.filterComposition = 0;
     this.filterRoast = 0;
@@ -251,21 +263,14 @@ export struct BeanCellarPage {
   }
 
   private readyCount(): number {
-    const now: Date = new Date();
-    let count: number = 0;
-    for (let index = 0; index < this.allBeans.length; index++) {
-      if (BeanRules.effectiveStageOf(this.allBeans[index], now) === BeanStage.PEAK) {
-        count++;
-      }
-    }
-    return count;
+    return BeanCatalog.countReady(this.allBeans, this.todayDate());
   }
 
   private sortLabel(): Resource {
-    if (this.sortMode === SORT_ROAST_DATE) {
+    if (this.sortMode === BeanCatalog.SORT_ROAST_DATE) {
       return $r('app.string.sortRoastDate');
     }
-    if (this.sortMode === SORT_REMAINING) {
+    if (this.sortMode === BeanCatalog.SORT_REMAINING) {
       return $r('app.string.sortRemaining');
     }
     return $r('app.string.sortRecent');
@@ -365,19 +370,19 @@ export struct BeanCellarPage {
       {
         value: $r('app.string.sortRecent'),
         action: () => {
-          this.selectSort(SORT_RECENT);
+          this.selectSort(BeanCatalog.SORT_RECENT);
         }
       },
       {
         value: $r('app.string.sortRoastDate'),
         action: () => {
-          this.selectSort(SORT_ROAST_DATE);
+          this.selectSort(BeanCatalog.SORT_ROAST_DATE);
         }
       },
       {
         value: $r('app.string.sortRemaining'),
         action: () => {
-          this.selectSort(SORT_REMAINING);
+          this.selectSort(BeanCatalog.SORT_REMAINING);
         }
       }
     ];
@@ -427,8 +432,8 @@ export struct BeanCellarPage {
     if (this.disposed) {
       return;
     }
+    // 删除成功后的数据变化由版本监听统一刷新，这里不重复同步。
     this.toast($r('app.string.beanDeleted'));
-    this.syncBeans();
   }
 
   private confirmDelete(bean: Bean): void {
@@ -479,7 +484,7 @@ export struct BeanCellarPage {
   }
 
   private effectiveStage(bean: Bean): number {
-    return BeanRules.effectiveStageOf(bean, new Date());
+    return BeanRules.effectiveStageOf(bean, this.todayDate());
   }
 
   private stageLabel(bean: Bean): Resource {
@@ -514,8 +519,8 @@ export struct BeanCellarPage {
     if (bean.storageRefrigerated) {
       return $r('app.string.beanMaturationPaused');
     }
-    const now: Date = new Date();
-    const stage: number = this.effectiveStage(bean);
+    const now: Date = this.todayDate();
+    const stage: number = BeanRules.effectiveStageOf(bean, now);
     if (stage === BeanStage.RESTING) {
       return $r('app.string.beanRestApprox',
         Math.max(0, Math.ceil(BeanRules.effectiveDaysToRestEnd(bean, now))));
@@ -529,7 +534,7 @@ export struct BeanCellarPage {
   }
 
   private effectiveDayText(bean: Bean): string {
-    const days: number = BeanRules.effectiveAgeDays(bean, new Date());
+    const days: number = BeanRules.effectiveAgeDays(bean, this.todayDate());
     return Number.isInteger(days) ? days.toString() : days.toFixed(1);
   }
 
@@ -698,7 +703,7 @@ export struct BeanCellarPage {
   dayRing(bean: Bean) {
     Stack() {
       Progress({
-        value: BeanRules.effectiveAgeDays(bean, new Date()),
+        value: BeanRules.effectiveAgeDays(bean, this.todayDate()),
         total: Math.max(1, bean.restDays + Math.max(1, bean.peakDays) + BeanRules.DECLINE_DAYS),
         type: ProgressType.Ring
       })
@@ -890,7 +895,7 @@ export struct BeanCellarPage {
         }) {
           this.stackCard(bean, index)
         }
-      }, (bean: Bean) => bean.id)
+      }, (bean: Bean, index: number) => this.versionIndex.cardKey(bean.id, this.dayKey, index))
     }
     .width('100%')
     .height(this.stackHeight())
@@ -1051,7 +1056,7 @@ export struct BeanCellarPage {
           GridItem() {
             this.shelfItem(bean, index)
           }
-        }, (bean: Bean) => bean.id)
+        }, (bean: Bean, index: number) => this.versionIndex.cardKey(bean.id, this.dayKey, index))
       }
       .columnsTemplate('1fr 1fr 1fr')
       .columnsGap(AppTheme.SPACE_SM)
@@ -1207,11 +1212,7 @@ export struct BeanCellarPage {
 
   build() {
     Stack() {
-      if (this.pageEpoch) {
-        this.pageContent()
-      } else {
-        this.pageContent()
-      }
+      this.pageContent()
     }
     .width('100%')
     .height('100%')

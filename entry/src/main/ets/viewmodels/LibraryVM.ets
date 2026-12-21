@@ -1,6 +1,7 @@
-import { Bean, BeanRules } from '../domain/bean';
+import { Bean, BeanAmount, BeanRules } from '../domain/bean';
 import { CoffeeLog } from '../domain/coffee-log';
 import { BeanCodec, CoffeeLogCodec } from '../domain/library-codec';
+import { CoffeeLogIndex, CoffeeLogIndexReader } from '../domain/coffee-log-index';
 import { LibrarySnapshot, LibraryStore } from '../services/library-store';
 import { StickerImageService } from '../services/sticker-image';
 
@@ -61,10 +62,13 @@ class LibraryRequest {
  * 本文件不依赖 BeanVM / CoffeeLogVM，避免循环依赖。
  */
 export class LibraryVM {
-  private static readonly DECIMAL_SCALE: number = 1000000;
   private static loading: Promise<boolean> | null = null;
   private static generation: number = 0;
   private static commitTail: Promise<void> = Promise.resolve();
+  /** 唯一私有的记录索引缓存：始终对应当前 raw，查询结果均为独立副本。 */
+  private static cachedLogRaw: string = '';
+  private static cachedLogIndex: CoffeeLogIndexReader | null = new CoffeeLogIndex([]);
+  private static readonly EMPTY_LOG_INDEX: CoffeeLogIndexReader = new CoffeeLogIndex([]);
 
   static init(): void {
     if (AppStorage.get<number>(LIBRARY_STATE_KEY) === undefined) {
@@ -75,6 +79,34 @@ export class LibraryVM {
   static state(): number {
     const value: number | undefined = AppStorage.get<number>(LIBRARY_STATE_KEY);
     return value === undefined ? LibraryState.NOT_STARTED : value;
+  }
+
+  /**
+   * 当前 raw 的只读记录索引：命中加载/保存时严格校验解码结果或上次按需解码则直接返回；
+   * raw 不一致时按需严格解码并重建（直接改 raw 的测试路径保持可用），查询接口只给副本。
+   */
+  static logIndexForRaw(raw: string): CoffeeLogIndexReader {
+    const cached: CoffeeLogIndexReader | null = LibraryVM.cachedLogIndex;
+    if (cached !== null && LibraryVM.cachedLogRaw === raw) {
+      return cached;
+    }
+    try {
+      const decoded: CoffeeLog[] = CoffeeLogCodec.decodeList(raw);
+      const index: CoffeeLogIndexReader = new CoffeeLogIndex(decoded);
+      LibraryVM.cachedLogRaw = raw;
+      LibraryVM.cachedLogIndex = index;
+      return index;
+    } catch (error) {
+      return LibraryVM.EMPTY_LOG_INDEX;
+    }
+  }
+
+  private static rememberLogIndex(raw: string, logs: CoffeeLog[]): void {
+    if (LibraryVM.cachedLogIndex !== null && LibraryVM.cachedLogRaw === raw) {
+      return;
+    }
+    LibraryVM.cachedLogRaw = raw;
+    LibraryVM.cachedLogIndex = new CoffeeLogIndex(logs);
   }
 
   /** 首次加载或失败后重试；重复调用复用进行中的任务，迟到的结果不会覆盖新状态。 */
@@ -115,11 +147,13 @@ export class LibraryVM {
       }
       // 两份数据都通过严格解码校验后才发布；任何坏数据都不能覆盖现有内容。
       BeanCodec.decodeList(snapshot.beans);
-      CoffeeLogCodec.decodeList(snapshot.logs);
+      const decodedLogs: CoffeeLog[] = CoffeeLogCodec.decodeList(snapshot.logs);
       if (generation !== LibraryVM.generation ||
         LibraryVM.state() !== LibraryState.LOADING) {
         return false;
       }
+      // 复用本次严格解码结果建立记录日期索引，首屏读取无需再次解码同一 raw。
+      LibraryVM.rememberLogIndex(snapshot.logs, decodedLogs);
       AppStorage.setOrCreate(BEAN_DATA_KEY, snapshot.beans);
       AppStorage.setOrCreate(COFFEE_LOG_DATA_KEY, snapshot.logs);
       LibraryVM.bumpRevision(BEAN_REVISION_KEY);
@@ -255,12 +289,13 @@ export class LibraryVM {
 
       let encodedBeans: string = '';
       let encodedLogs: string = '';
+      let validatedLogs: CoffeeLog[] = [];
       try {
         encodedBeans = BeanCodec.encodeList(nextBeans);
         encodedLogs = CoffeeLogCodec.encodeList(nextLogs);
         // 提交前回读校验：编码必须能被严格解码，避免坏值落盘后下次加载失败。
         BeanCodec.decodeList(encodedBeans);
-        CoffeeLogCodec.decodeList(encodedLogs);
+        validatedLogs = CoffeeLogCodec.decodeList(encodedLogs);
       } catch (error) {
         return false;
       }
@@ -271,10 +306,26 @@ export class LibraryVM {
         return false;
       }
 
-      AppStorage.setOrCreate(BEAN_DATA_KEY, encodedBeans);
-      AppStorage.setOrCreate(COFFEE_LOG_DATA_KEY, encodedLogs);
-      LibraryVM.bumpRevision(BEAN_REVISION_KEY);
-      LibraryVM.bumpRevision(COFFEE_LOG_REVISION_KEY);
+      const beansChanged: boolean = encodedBeans !== rawBeans;
+      const logsChanged: boolean = encodedLogs !== rawLogs;
+      // 先完整发布两侧数据，再分别递增变化的版本，避免观察者看到半更新状态。
+      if (beansChanged) {
+        AppStorage.setOrCreate(BEAN_DATA_KEY, encodedBeans);
+      }
+      if (logsChanged) {
+        AppStorage.setOrCreate(COFFEE_LOG_DATA_KEY, encodedLogs);
+      }
+      if (logsChanged || LibraryVM.cachedLogIndex === null ||
+        LibraryVM.cachedLogRaw !== encodedLogs) {
+        // 保存校验已严格解码记录编码，直接复用建立索引，记录页刷新无需二次解码。
+        LibraryVM.rememberLogIndex(encodedLogs, validatedLogs);
+      }
+      if (beansChanged) {
+        LibraryVM.bumpRevision(BEAN_REVISION_KEY);
+      }
+      if (logsChanged) {
+        LibraryVM.bumpRevision(COFFEE_LOG_REVISION_KEY);
+      }
       LibraryVM.cleanupUnusedImages(previousBeans, previousLogs, nextBeans, nextLogs);
       return true;
     } catch (error) {
@@ -356,7 +407,7 @@ export class LibraryVM {
 
   /** 从存在豆子扣减正剂量；豆子不存在、剂量非有效正数或超扣都失败。 */
   private static deductFromBean(beans: Bean[], beanId: string, grams: number): boolean {
-    if (beanId.length === 0 || !LibraryVM.isPositiveAmount(grams)) {
+    if (beanId.length === 0 || !BeanAmount.isPositive(grams)) {
       return false;
     }
     const index: number = LibraryVM.beanIndex(beans, beanId);
@@ -365,17 +416,17 @@ export class LibraryVM {
     }
     const bean: Bean = beans[index];
     const remain: number = BeanRules.remainOf(bean);
-    if (LibraryVM.compareDecimal(grams, remain) > 0) {
+    if (BeanAmount.compare(grams, remain) > 0) {
       return false;
     }
     beans[index] = LibraryVM.withBeanRemain(bean,
-      LibraryVM.subtractDecimal(remain, grams));
+      BeanAmount.subtract(remain, grams));
     return true;
   }
 
   /** 退还到存在豆子，且不超过整包克数；豆子不存在时跳过。 */
   private static refundBean(beans: Bean[], beanId: string, grams: number): void {
-    if (beanId.length === 0 || !LibraryVM.isPositiveAmount(grams)) {
+    if (beanId.length === 0 || !BeanAmount.isPositive(grams)) {
       return;
     }
     const index: number = LibraryVM.beanIndex(beans, beanId);
@@ -384,8 +435,8 @@ export class LibraryVM {
     }
     const bean: Bean = beans[index];
     const remain: number = BeanRules.remainOf(bean);
-    let nextRemain: number = LibraryVM.addDecimal(remain, grams);
-    if (LibraryVM.compareDecimal(nextRemain, bean.grams) > 0) {
+    let nextRemain: number = BeanAmount.add(remain, grams);
+    if (BeanAmount.compare(nextRemain, bean.grams) > 0) {
       nextRemain = bean.grams;
     }
     beans[index] = LibraryVM.withBeanRemain(bean, nextRemain);
@@ -403,7 +454,7 @@ export class LibraryVM {
       if (LibraryVM.beanIndex(beans, log.beanId) < 0) {
         return false;
       }
-      if (!LibraryVM.isPositiveAmount(log.doseGrams)) {
+      if (!BeanAmount.isPositive(log.doseGrams)) {
         return false;
       }
       if (!LibraryVM.deductFromBean(beans, log.beanId, log.doseGrams)) {
@@ -420,7 +471,7 @@ export class LibraryVM {
       return false;
     }
     const previous: CoffeeLog = logs[index];
-    const oldDose: number = LibraryVM.isPositiveAmount(previous.doseGrams)
+    const oldDose: number = BeanAmount.isPositive(previous.doseGrams)
       ? previous.doseGrams : 0;
     if (previous.beanId === log.beanId) {
       if (previous.beanId.length > 0) {
@@ -430,19 +481,19 @@ export class LibraryVM {
           logs[index] = LibraryVM.withPreservedHistoricalBean(log, previous);
           return true;
         }
-        if (!LibraryVM.isPositiveAmount(log.doseGrams)) {
+        if (!BeanAmount.isPositive(log.doseGrams)) {
           return false;
         }
         const newDose: number = log.doseGrams;
-        const delta: number = LibraryVM.subtractDecimal(newDose, oldDose);
-        const compared: number = LibraryVM.compareDecimal(delta, 0);
+        const delta: number = BeanAmount.subtract(newDose, oldDose);
+        const compared: number = BeanAmount.compare(delta, 0);
         if (compared > 0) {
           if (!LibraryVM.deductFromBean(beans, previous.beanId, delta)) {
             return false;
           }
         } else if (compared < 0) {
           LibraryVM.refundBean(beans, previous.beanId,
-            LibraryVM.subtractDecimal(0, delta));
+            BeanAmount.subtract(0, delta));
         }
       }
     } else {
@@ -452,11 +503,11 @@ export class LibraryVM {
         if (newBeanIndex < 0) {
           return false;
         }
-        if (!LibraryVM.isPositiveAmount(log.doseGrams)) {
+        if (!BeanAmount.isPositive(log.doseGrams)) {
           return false;
         }
         const newBean: Bean = beans[newBeanIndex];
-        if (LibraryVM.compareDecimal(log.doseGrams, BeanRules.remainOf(newBean)) > 0) {
+        if (BeanAmount.compare(log.doseGrams, BeanRules.remainOf(newBean)) > 0) {
           return false;
         }
       }
@@ -487,35 +538,6 @@ export class LibraryVM {
       bean.roaster, bean.blendComponents, bean.storageOpened, bean.storageRefrigerated,
       bean.storageEvents, bean.doseGrams, bean.yieldGrams, bean.extractionSeconds, bean.waterTempC,
       bean.grinderSetting, bean.flowRate);
-  }
-
-  private static isPositiveAmount(value: number): boolean {
-    return Number.isFinite(value) && value > 0 &&
-      Math.round(value * LibraryVM.DECIMAL_SCALE) > 0;
-  }
-
-  private static compareDecimal(left: number, right: number): number {
-    const scaledLeft: number = Math.round(left * LibraryVM.DECIMAL_SCALE);
-    const scaledRight: number = Math.round(right * LibraryVM.DECIMAL_SCALE);
-    if (scaledLeft < scaledRight) {
-      return -1;
-    }
-    if (scaledLeft > scaledRight) {
-      return 1;
-    }
-    return 0;
-  }
-
-  private static subtractDecimal(left: number, right: number): number {
-    const result: number = (Math.round(left * LibraryVM.DECIMAL_SCALE) -
-      Math.round(right * LibraryVM.DECIMAL_SCALE)) / LibraryVM.DECIMAL_SCALE;
-    return result === 0 ? 0 : result;
-  }
-
-  private static addDecimal(left: number, right: number): number {
-    const result: number = (Math.round(left * LibraryVM.DECIMAL_SCALE) +
-      Math.round(right * LibraryVM.DECIMAL_SCALE)) / LibraryVM.DECIMAL_SCALE;
-    return result === 0 ? 0 : result;
   }
 
   private static collectImages(beans: Bean[], logs: CoffeeLog[]): Set<string> {

@@ -1,6 +1,6 @@
 import { BeanRules } from '../domain/bean';
 import { CoffeeLog, IntakeTotals } from '../domain/coffee-log';
-import { CoffeeLogCodec } from '../domain/library-codec';
+import { CoffeeLogDaySummary, CoffeeLogIndexReader } from '../domain/coffee-log-index';
 import { LibraryVM } from './LibraryVM';
 
 export class CoffeeLogKeys {
@@ -14,12 +14,11 @@ export class CoffeeLogKeys {
  *
  * 编解码统一由 domain/library-codec 的 CoffeeLogCodec 提供；记录与豆仓库存
  * 通过 LibraryVM 串行原子提交，失败不会修改内存或提前清理图片。
- * 内部汇总复用已校验的只读缓存，所有对外返回的记录与数组均为独立副本。
+ * 同一份 raw 只由 LibraryVM 解码一次并构建 domain/coffee-log-index 的日期索引；
+ * 加载/保存成功后复用其严格校验时解码的记录，避免首屏与保存后二次解码。
+ * 所有对外返回的记录、汇总与记录数组均为独立副本。
  */
 export class CoffeeLogVM {
-  private static cachedRaw: string = '';
-  private static cachedLogs: CoffeeLog[] = [];
-
   static init(): void {
     if (AppStorage.get<string>(CoffeeLogKeys.DATA) === undefined) {
       AppStorage.setOrCreate(CoffeeLogKeys.DATA, '');
@@ -35,46 +34,17 @@ export class CoffeeLogVM {
     return value === undefined ? '' : value;
   }
 
-  /** 内部只读缓存：调用方只能读取，不得修改对象或其字段，也不得对外返回。 */
-  private static readOnlyLogs(): CoffeeLog[] {
-    const raw: string = CoffeeLogVM.raw();
-    if (CoffeeLogVM.cachedRaw === raw) {
-      return CoffeeLogVM.cachedLogs;
-    }
-    try {
-      const decoded: CoffeeLog[] = CoffeeLogCodec.decodeList(raw);
-      CoffeeLogVM.cachedRaw = raw;
-      CoffeeLogVM.cachedLogs = decoded;
-      return decoded;
-    } catch (error) {
-      return [];
-    }
-  }
-
-  private static cloneLog(log: CoffeeLog): CoffeeLog {
-    return new CoffeeLog(log.id, log.date, log.beanId, log.beanName, log.doseGrams,
-      log.caffeineMg, log.sugarG, log.caloriesKcal, log.time, log.drinkName, log.category,
-      log.volumeMl, log.volumeUnit, log.temperature, log.cost, log.rating, log.note,
-      log.template, log.imageUri, log.imageScale);
+  /** 唯一索引缓存在 LibraryVM：本 VM 不重复缓存，仅转交只提供副本查询的接口。 */
+  private static readOnlyIndex(): CoffeeLogIndexReader {
+    return LibraryVM.logIndexForRaw(CoffeeLogVM.raw());
   }
 
   static logs(): CoffeeLog[] {
-    const source: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
-    const result: CoffeeLog[] = [];
-    for (let index = 0; index < source.length; index++) {
-      result.push(CoffeeLogVM.cloneLog(source[index]));
-    }
-    return result;
+    return CoffeeLogVM.readOnlyIndex().logs();
   }
 
   static find(logId: string): CoffeeLog | null {
-    const list: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
-    for (let index = 0; index < list.length; index++) {
-      if (list[index].id === logId) {
-        return CoffeeLogVM.cloneLog(list[index]);
-      }
-    }
-    return null;
+    return CoffeeLogVM.readOnlyIndex().find(logId);
   }
 
   /** 新建记录的 id（图片文件名复用同一 id）。 */
@@ -100,47 +70,14 @@ export class CoffeeLogVM {
     return LibraryVM.removeLog(logId);
   }
 
-  /** 新记录在前（日期 + 时间倒序）。 */
-  private static sortDesc(list: CoffeeLog[]): CoffeeLog[] {
-    list.sort((a: CoffeeLog, b: CoffeeLog) => {
-      const left: string = `${b.date} ${b.time}`;
-      const right: string = `${a.date} ${a.time}`;
-      return left.localeCompare(right);
-    });
-    return list;
-  }
-
-  private static dateLogs(date: string): CoffeeLog[] {
-    const all: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
-    const result: CoffeeLog[] = [];
-    for (let index = 0; index < all.length; index++) {
-      if (all[index].date === date) {
-        result.push(all[index]);
-      }
-    }
-    return CoffeeLogVM.sortDesc(result);
-  }
-
+  /** 某日记录副本：时间倒序（空时间在后），同时间保持原始顺序。 */
   static forDate(date: string): CoffeeLog[] {
-    const source: CoffeeLog[] = CoffeeLogVM.dateLogs(date);
-    const result: CoffeeLog[] = [];
-    for (let index = 0; index < source.length; index++) {
-      result.push(CoffeeLogVM.cloneLog(source[index]));
-    }
-    return result;
+    return CoffeeLogVM.readOnlyIndex().forDate(date);
   }
 
-  /** 闭区间日期（`YYYY-MM-DD` 可直接按字符串比较）。 */
+  /** 闭区间日期（`YYYY-MM-DD` 可直接按字符串比较）记录副本，仅取命中日期。 */
   static between(start: string, end: string): CoffeeLog[] {
-    const all: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
-    const result: CoffeeLog[] = [];
-    for (let index = 0; index < all.length; index++) {
-      const date: string = all[index].date;
-      if (date >= start && date <= end) {
-        result.push(CoffeeLogVM.cloneLog(all[index]));
-      }
-    }
-    return CoffeeLogVM.sortDesc(result);
+    return CoffeeLogVM.readOnlyIndex().between(start, end);
   }
 
   static totalOf(list: CoffeeLog[]): IntakeTotals {
@@ -156,18 +93,16 @@ export class CoffeeLogVM {
   }
 
   static totalForDate(date: string): IntakeTotals {
-    const logs: CoffeeLog[] = CoffeeLogVM.dateLogs(date);
-    return CoffeeLogVM.totalOf(logs);
+    return CoffeeLogVM.readOnlyIndex().totalForDate(date);
+  }
+
+  /** 单日汇总：totals / 首末杯时间 / 最新有图贴纸（sticker 为独立副本）。 */
+  static daySummary(date: string): CoffeeLogDaySummary {
+    return CoffeeLogVM.readOnlyIndex().daySummary(date);
   }
 
   static hasLog(date: string): boolean {
-    const all: CoffeeLog[] = CoffeeLogVM.readOnlyLogs();
-    for (let index = 0; index < all.length; index++) {
-      if (all[index].date === date) {
-        return true;
-      }
-    }
-    return false;
+    return CoffeeLogVM.readOnlyIndex().hasLog(date);
   }
 
   static today(): string {

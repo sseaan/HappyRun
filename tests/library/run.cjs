@@ -84,6 +84,7 @@ after(cleanup);
 const { Bean, StorageEvent } = load('./domain/bean');
 const { CoffeeLog } = load('./domain/coffee-log');
 const { BeanCodec, CoffeeLogCodec } = load('./domain/library-codec');
+const { BeanCatalog, BeanVersionIndex } = load('./domain/bean-catalog');
 
 function deferred() {
   let resolve;
@@ -1012,4 +1013,378 @@ test('真实关联豆记录用量为 0 或 0.0000001 时新建与更新均失败
     logRev: f.ram.get('coffeeLogRevision')
   }, baselineData);
   assert.deepEqual(f.removed, []);
+});
+
+test('记录索引：直接 raw 冷/热解码计数与变更失效', async t => {
+  const raw1 = CoffeeLogCodec.encodeList([
+    makeLog('L1', '', 0, { date: '2026-01-10', time: '08:00', caffeineMg: 75 }),
+    makeLog('L2', '', 0, { date: '2026-01-11', time: '09:00', caffeineMg: 90 })
+  ]);
+  const raw2 = CoffeeLogCodec.encodeList([
+    makeLog('L3', '', 0, { date: '2026-02-01', time: '10:00' })
+  ]);
+  const f = fixture(t);
+  f.ram.set('coffeeLogData', raw1);
+  const original = CoffeeLogCodec.decodeList;
+  let decodes = 0;
+  CoffeeLogCodec.decodeList = function (value) {
+    decodes++;
+    return original.call(this, value);
+  };
+  try {
+    assert.equal(f.CoffeeLogVM.logs().length, 2);
+    assert.equal(f.CoffeeLogVM.daySummary('2026-01-10').totals.caffeineMg, 75);
+    assert.equal(f.CoffeeLogVM.hasLog('2026-01-11'), true);
+    assert.equal(f.CoffeeLogVM.forDate('2026-01-10').length, 1);
+    assert.equal(f.CoffeeLogVM.between('2026-01-01', '2026-01-31').length, 2);
+    assert.equal(f.CoffeeLogVM.find('L2').id, 'L2');
+    assert.equal(decodes, 1);
+    f.ram.set('coffeeLogData', raw1);
+    assert.equal(f.CoffeeLogVM.logs().length, 2);
+    assert.equal(decodes, 1);
+    f.ram.set('coffeeLogData', raw2);
+    assert.equal(f.CoffeeLogVM.daySummary('2026-02-01').totals.count, 1);
+    assert.equal(f.CoffeeLogVM.hasLog('2026-01-10'), false);
+    assert.equal(decodes, 2);
+    f.ram.set('coffeeLogData', 'corrupt');
+    assert.deepEqual(f.CoffeeLogVM.logs(), []);
+    assert.ok(decodes > 2);
+    f.ram.set('coffeeLogData', raw1);
+    assert.equal(f.CoffeeLogVM.logs().length, 2);
+  } finally {
+    CoffeeLogCodec.decodeList = original;
+  }
+});
+
+test('LibraryVM 加载复用严格校验解码，首屏不再二次解码', async t => {
+  const rawLogs = CoffeeLogCodec.encodeList([
+    makeLog('L1', '', 0, { date: '2026-01-31', time: '08:00' }),
+    makeLog('L2', '', 0, { date: '2026-02-01', time: '09:00' }),
+    makeLog('L3', '', 0, { date: '2026-02-28', time: '10:00' })
+  ]);
+  const f = fixture(t, { logs: rawLogs });
+  const original = CoffeeLogCodec.decodeList;
+  let decodes = 0;
+  CoffeeLogCodec.decodeList = function (value) {
+    decodes++;
+    return original.call(this, value);
+  };
+  try {
+    assert.equal(await f.LibraryVM.load(), true);
+    assert.equal(decodes, 1);
+    assert.equal(f.CoffeeLogVM.logs().length, 3);
+    assert.equal(f.CoffeeLogVM.daySummary('2026-02-01').totals.count, 1);
+    assert.equal(f.CoffeeLogVM.forDate('2026-02-01').length, 1);
+    assert.equal(f.CoffeeLogVM.between('2026-02-01', '2026-02-28').length, 2);
+    assert.equal(decodes, 1);
+  } finally {
+    CoffeeLogCodec.decodeList = original;
+  }
+});
+
+test('daySummary 首末杯/贴纸与跨月排序（空时间、同时间稳定）', async t => {
+  const logs = [
+    makeLog('prev', '', 0, {
+      date: '2026-01-31', time: '23:00', caffeineMg: 10, imageUri: 'file:///prev.png'
+    }),
+    makeLog('empty-first', '', 0, { date: '2026-02-01', time: '', caffeineMg: 1 }),
+    makeLog('a0800', '', 0, { date: '2026-02-01', time: '08:00', caffeineMg: 2 }),
+    makeLog('late', '', 0, {
+      date: '2026-02-01', time: '18:00', caffeineMg: 4,
+      imageUri: 'file:///late.png', imageScale: 1.25
+    }),
+    makeLog('b0800', '', 0, {
+      date: '2026-02-01', time: '08:00', caffeineMg: 3, imageUri: 'file:///same.png'
+    }),
+    makeLog('empty-last', '', 0, { date: '2026-02-01', time: '', caffeineMg: 5 }),
+    makeLog('tie1', '', 0, { date: '2026-02-02', time: '10:00', imageUri: 'file:///tie1.png' }),
+    makeLog('tie2', '', 0, { date: '2026-02-02', time: '10:00', imageUri: 'file:///tie2.png' }),
+    makeLog('only-empty', '', 0, { date: '2026-02-03', time: '', caffeineMg: 8 }),
+    makeLog('feb-end', '', 0, { date: '2026-02-28', time: '12:00' }),
+    makeLog('next', '', 0, { date: '2026-03-01', time: '07:00' })
+  ];
+  const f = fixture(t);
+  f.ram.set('coffeeLogData', CoffeeLogCodec.encodeList(logs));
+  const { CoffeeLogVM } = f;
+
+  assert.deepEqual(CoffeeLogVM.logs().map(log => log.id), logs.map(log => log.id));
+  const feb1 = CoffeeLogVM.daySummary('2026-02-01');
+  assert.equal(feb1.totals.count, 5);
+  assert.equal(feb1.totals.caffeineMg, 15);
+  assert.equal(feb1.firstCup, '08:00');
+  assert.equal(feb1.lastCup, '18:00');
+  assert.equal(feb1.sticker.id, 'late');
+  assert.equal(feb1.sticker.imageUri, 'file:///late.png');
+  assert.equal(feb1.sticker.imageScale, 1.25);
+  const none = CoffeeLogVM.daySummary('2026-02-04');
+  assert.equal(none.totals.count, 0);
+  assert.equal(none.firstCup, '');
+  assert.equal(none.sticker, null);
+  const onlyEmpty = CoffeeLogVM.daySummary('2026-02-03');
+  assert.equal(onlyEmpty.firstCup, '');
+  assert.equal(onlyEmpty.lastCup, '');
+  assert.equal(CoffeeLogVM.daySummary('2026-02-02').sticker.id, 'tie1');
+  assert.equal(CoffeeLogVM.hasLog('2026-02-01'), true);
+  assert.equal(CoffeeLogVM.hasLog('2026-02-29'), false);
+  assert.deepEqual(CoffeeLogVM.forDate('2026-02-01').map(log => log.id),
+    ['late', 'a0800', 'b0800', 'empty-first', 'empty-last']);
+  assert.deepEqual(CoffeeLogVM.between('2026-02-01', '2026-02-28').map(log => log.id),
+    ['feb-end', 'only-empty', 'tie1', 'tie2', 'late', 'a0800', 'b0800',
+      'empty-first', 'empty-last']);
+  assert.deepEqual(CoffeeLogVM.between('2026-02-28', '2026-02-01'), []);
+  assert.deepEqual(CoffeeLogVM.between('2025-12-01', '2026-01-31').map(log => log.id), ['prev']);
+});
+
+test('记录增改删失效与保存后读取复用校验解码', async t => {
+  const raw = CoffeeLogCodec.encodeList([
+    makeLog('L1', '', 0, {
+      date: '2026-04-15', time: '08:00', caffeineMg: 10,
+      imageUri: 'file:///l1.png', imageScale: 1.1
+    }),
+    makeLog('L2', '', 0, { date: '2026-04-15', time: '12:00', caffeineMg: 20 })
+  ]);
+  const f = fixture(t, { logs: raw });
+  await f.ready();
+  const { CoffeeLogVM } = f;
+  const original = CoffeeLogCodec.decodeList;
+  let decodes = 0;
+  CoffeeLogCodec.decodeList = function (value) {
+    decodes++;
+    return original.call(this, value);
+  };
+  try {
+    const initial = CoffeeLogVM.daySummary('2026-04-15');
+    assert.equal(initial.totals.count, 2);
+    assert.equal(initial.sticker.id, 'L1');
+    assert.equal(decodes, 0);
+
+    assert.equal(await CoffeeLogVM.add(makeLog('L3', '', 0, {
+      date: '2026-04-15', time: '09:00', caffeineMg: 30, imageUri: 'file:///l3.png'
+    })), true);
+    const afterAdd = decodes;
+    assert.ok(afterAdd > 0);
+    const added = CoffeeLogVM.daySummary('2026-04-15');
+    assert.equal(added.totals.count, 3);
+    assert.equal(added.totals.caffeineMg, 60);
+    assert.equal(added.firstCup, '08:00');
+    assert.equal(added.lastCup, '12:00');
+    assert.equal(added.sticker.id, 'L3');
+    assert.deepEqual(CoffeeLogVM.forDate('2026-04-15').map(log => log.id), ['L2', 'L3', 'L1']);
+    assert.equal(decodes, afterAdd);
+
+    const base = CoffeeLogVM.find('L3');
+    assert.equal(await CoffeeLogVM.update(cloneLog(base, {
+      time: '13:00', caffeineMg: 35, imageUri: 'file:///l3-new.png', imageScale: 1.05
+    })), true);
+    const updated = CoffeeLogVM.daySummary('2026-04-15');
+    assert.equal(updated.totals.caffeineMg, 65);
+    assert.equal(updated.lastCup, '13:00');
+    assert.equal(updated.sticker.imageUri, 'file:///l3-new.png');
+    assert.deepEqual(CoffeeLogVM.forDate('2026-04-15').map(log => log.id), ['L3', 'L2', 'L1']);
+    assert.equal(CoffeeLogVM.find('L3').caffeineMg, 35);
+
+    assert.equal(await CoffeeLogVM.remove('L3'), true);
+    const removed = CoffeeLogVM.daySummary('2026-04-15');
+    assert.equal(removed.totals.count, 2);
+    assert.equal(removed.sticker.id, 'L1');
+    assert.equal(removed.lastCup, '12:00');
+    assert.equal(await CoffeeLogVM.remove('L2'), true);
+    assert.equal(await CoffeeLogVM.remove('L1'), true);
+    assert.equal(CoffeeLogVM.hasLog('2026-04-15'), false);
+    const empty = CoffeeLogVM.daySummary('2026-04-15');
+    assert.equal(empty.totals.count, 0);
+    assert.equal(empty.sticker, null);
+    assert.deepEqual(CoffeeLogVM.logs(), []);
+  } finally {
+    CoffeeLogCodec.decodeList = original;
+  }
+});
+
+test('记录索引与汇总公开返回值隔离', async t => {
+  const date = '2026-06-10';
+  const raw = CoffeeLogCodec.encodeList([
+    makeLog('A', '', 0, {
+      date, time: '08:00', caffeineMg: 75, imageUri: 'file:///a.png', imageScale: 1.1, note: 'A原'
+    }),
+    makeLog('B', '', 0, { date, time: '09:30', caffeineMg: 90, note: 'B原' })
+  ]);
+  const f = fixture(t, { logs: raw });
+  await f.ready();
+  const { CoffeeLogVM } = f;
+
+  const all = CoffeeLogVM.logs();
+  all[0].note = 'bad';
+  all.pop();
+  const day = CoffeeLogVM.forDate(date);
+  day[0].note = 'bad';
+  day.length = 0;
+  const range = CoffeeLogVM.between('2026-06-01', '2026-06-30');
+  range[0].caffeineMg = 999;
+  const found = CoffeeLogVM.find('A');
+  found.note = 'bad';
+  found.imageUri = 'bad.png';
+  const summary = CoffeeLogVM.daySummary(date);
+  summary.totals.caffeineMg = 9999;
+  summary.sticker.note = 'bad';
+  summary.sticker.imageUri = 'bad.png';
+  summary.sticker.imageScale = 0.6;
+
+  assert.deepEqual(CoffeeLogVM.logs().map(log => log.id), ['A', 'B']);
+  assert.equal(CoffeeLogVM.logs()[0].note, 'A原');
+  assert.deepEqual(CoffeeLogVM.forDate(date).map(log => log.id), ['B', 'A']);
+  assert.equal(CoffeeLogVM.forDate(date)[1].note, 'A原');
+  assert.equal(CoffeeLogVM.between('2026-06-01', '2026-06-30')[0].caffeineMg, 90);
+  assert.equal(CoffeeLogVM.find('A').note, 'A原');
+  assert.equal(CoffeeLogVM.find('A').imageUri, 'file:///a.png');
+  const fresh = CoffeeLogVM.daySummary(date);
+  assert.notEqual(fresh.sticker, summary.sticker);
+  assert.equal(fresh.totals.caffeineMg, 165);
+  assert.equal(fresh.sticker.note, 'A原');
+  assert.equal(fresh.sticker.imageUri, 'file:///a.png');
+  assert.equal(fresh.sticker.imageScale, 1.1);
+  const total = CoffeeLogVM.totalForDate(date);
+  total.caffeineMg = 1;
+  assert.equal(CoffeeLogVM.totalForDate(date).caffeineMg, 165);
+});
+
+test('LibraryVM 加载双方递增，成功保存仅更新实际变化一侧', async t => {
+  const beans = BeanCodec.encodeList([
+    makeBean('A', { name: '甲', grams: 200, remainGrams: 100 })
+  ]);
+  const logs = CoffeeLogCodec.encodeList([
+    makeLog('L1', '', 0, { date: '2026-05-01', note: '原' })
+  ]);
+  const f = fixture(t, { beans, logs });
+  await f.ready();
+  const { BeanVM, CoffeeLogVM, ram } = f;
+
+  const baseBeanRev = ram.get('beanRevision');
+  const baseLogRev = ram.get('coffeeLogRevision');
+  assert.equal(baseBeanRev, 1);
+  assert.equal(baseLogRev, 1);
+
+  assert.equal(await CoffeeLogVM.update(cloneLog(CoffeeLogVM.find('L1'), {
+    note: '改'
+  })), true);
+  assert.equal(ram.get('beanRevision'), baseBeanRev);
+  assert.equal(ram.get('coffeeLogRevision'), baseLogRev + 1);
+
+  const bean = BeanVM.find('A');
+  bean.name = '乙';
+  assert.equal(await BeanVM.upsert(bean, true), true);
+  assert.equal(ram.get('beanRevision'), baseBeanRev + 1);
+  assert.equal(ram.get('coffeeLogRevision'), baseLogRev + 1);
+
+  assert.equal(await CoffeeLogVM.add(makeLog('L2', '', 0, { date: '2026-05-01' })), true);
+  assert.equal(ram.get('beanRevision'), baseBeanRev + 1);
+  assert.equal(ram.get('coffeeLogRevision'), baseLogRev + 2);
+
+  assert.equal(await BeanVM.deduct('A', 5), true);
+  assert.equal(ram.get('beanRevision'), baseBeanRev + 2);
+  assert.equal(ram.get('coffeeLogRevision'), baseLogRev + 2);
+
+  assert.equal(await CoffeeLogVM.remove('L2'), true);
+  assert.equal(ram.get('beanRevision'), baseBeanRev + 2);
+  assert.equal(ram.get('coffeeLogRevision'), baseLogRev + 3);
+
+  assert.equal(await CoffeeLogVM.add(makeLog('L3', 'A', 10, { date: '2026-05-02' })), true);
+  assert.equal(ram.get('beanRevision'), baseBeanRev + 3);
+  assert.equal(ram.get('coffeeLogRevision'), baseLogRev + 4);
+});
+
+test('BeanVM 同 raw 重复查询仅解码一次且嵌套结果隔离', async t => {
+  const raw = BeanCodec.encodeList([
+    makeBean('A', { name: '甲', grams: 200, remainGrams: 180, processes: [1, 2],
+      flavors: ['柑橘', '茉莉'],
+      storageEvents: [new StorageEvent('2026-02-01 08:00', true, false)] })
+  ]);
+  const f = fixture(t, { beans: raw });
+  await f.ready();
+  const original = BeanCodec.decodeList;
+  let decodes = 0;
+  BeanCodec.decodeList = function (value) {
+    decodes++;
+    return original.call(this, value);
+  };
+  try {
+    const a = f.BeanVM.find('A');
+    const b = f.BeanVM.find('A');
+    assert.equal(f.BeanVM.beans().length, 1);
+    assert.equal(f.BeanVM.totalCount(), 1);
+    assert.equal(decodes, 1);
+    assert.notEqual(a.processes, b.processes);
+    assert.notEqual(a.flavors, b.flavors);
+    assert.notEqual(a.storageEvents, b.storageEvents);
+    assert.notEqual(a.storageEvents[0], b.storageEvents[0]);
+    a.name = '改'; a.processes.push(4); a.flavors.push('篡改');
+    a.storageEvents[0].at = '改时间';
+    a.storageEvents.push(new StorageEvent('2026-02-02 08:00', false, true));
+    const fresh = f.BeanVM.find('A');
+    assert.equal(fresh.name, '甲');
+    assert.deepEqual(fresh.processes, [1, 2]);
+    assert.deepEqual(fresh.flavors, ['柑橘', '茉莉']);
+    assert.equal(fresh.storageEvents.length, 1);
+    assert.equal(fresh.storageEvents[0].at, '2026-02-01 08:00');
+    assert.equal(decodes, 1);
+  } finally {
+    BeanCodec.decodeList = original;
+  }
+});
+
+test('BeanCatalog 筛选排序不修改原始顺序', () => {
+  const beans = [
+    makeBean('10', { roast: 0, composition: 0, storageOpened: true, roastDate: '2026-03-01', grams: 100, remainGrams: 80 }),
+    makeBean('2', { roast: 2, composition: 1, storageOpened: false, roastDate: '2026-01-01', grams: 200, remainGrams: 190 }),
+    makeBean('9', { roast: 4, composition: 0, storageOpened: true, roastDate: '2025-12-31', grams: 50, remainGrams: 50 })
+  ];
+  const ids = beans.map(bean => bean.id);
+  const selected = BeanCatalog.select(beans, BeanCatalog.SORT_REMAINING, 1, 1, 0);
+  assert.deepEqual(selected.map(bean => bean.id), ['10', '9']);
+  assert.notEqual(selected, beans);
+  assert.deepEqual(beans.map(bean => bean.id), ids);
+  assert.deepEqual(BeanCatalog.select(beans, BeanCatalog.SORT_ROAST_DATE, 0, 0, 3)
+    .map(bean => bean.id), ['2']);
+});
+
+test('BeanVersionIndex 仅同 ID 修改换版本，删除与跨日换键', () => {
+  const index = new BeanVersionIndex();
+  const raw1 = BeanCodec.encodeList([
+    makeBean('A', { name: '甲', grams: 100, remainGrams: 80 }),
+    makeBean('B', { name: '乙', grams: 100, remainGrams: 90 })
+  ]);
+  index.update(raw1, BeanCodec.decodeList(raw1));
+  const keyA = index.cardKey('A', '2026-01-01', 0);
+  const keyB = index.cardKey('B', '2026-01-01', 1);
+  assert.equal(index.versionOf('A'), 1);
+  assert.equal(index.versionOf('B'), 2);
+
+  const raw2 = BeanCodec.encodeList([
+    makeBean('A', { name: '甲改', grams: 100, remainGrams: 70 }),
+    makeBean('B', { name: '乙', grams: 100, remainGrams: 90 })
+  ]);
+  index.update(raw2, BeanCodec.decodeList(raw2));
+  const keyA2 = index.cardKey('A', '2026-01-01', 0);
+  assert.notEqual(keyA2, keyA);
+  assert.equal(index.versionOf('B'), 2);
+  assert.equal(index.cardKey('B', '2026-01-01', 1), keyB);
+  assert.notEqual(index.cardKey('B', '2026-01-02', 1), keyB);
+  assert.equal(index.versionOf('B'), 2);
+
+  const raw3 = BeanCodec.encodeList([makeBean('A', { name: '甲改', grams: 100, remainGrams: 70 })]);
+  index.update(raw3, BeanCodec.decodeList(raw3));
+  assert.equal(index.versionOf('B'), 0);
+  assert.equal(index.cardKey('A', '2026-01-01', 0), keyA2);
+});
+
+test('豆仓堆叠 160vp 映射与 0.5 吸附阈值', () => {
+  assert.equal(BeanCatalog.nextStackProgress(0, 80, 160), 0.5);
+  assert.equal(BeanCatalog.nextStackProgress(0, 160, 160), 1);
+  assert.equal(BeanCatalog.nextStackProgress(0.5, -80, 160), 0);
+  assert.equal(BeanCatalog.nextStackProgress(0.2, 999, 160), 1);
+  assert.equal(BeanCatalog.nextStackProgress(0.2, -999, 160), 0);
+  assert.equal(BeanCatalog.stackSnapTarget(0.49), 0);
+  assert.equal(BeanCatalog.stackSnapTarget(0.5), 1);
+  assert.equal(BeanCatalog.stackStepAt(0, 70, 208), 70);
+  assert.equal(BeanCatalog.stackStepAt(0.5, 70, 208), 139);
+  assert.equal(BeanCatalog.stackStepAt(1, 70, 208), 208);
 });
