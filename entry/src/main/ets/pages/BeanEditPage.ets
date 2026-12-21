@@ -11,6 +11,11 @@ import {
   RoastLevel,
   StorageEvent
 } from '../domain/bean';
+import {
+  BeanDayKind,
+  BeanFormRules,
+  FormNumber
+} from '../domain/library-form';
 import { BeanVM } from '../viewmodels/BeanVM';
 import { BeanImageService } from '../services/bean-image';
 import { ImageDraft } from '../services/image-draft';
@@ -34,8 +39,6 @@ const FIELD_ESTATE: number = 5;
 const FIELD_VARIETY: number = 6;
 const FIELD_ALTITUDE: number = 7;
 const FIELD_CONSUMED: number = 8;
-const DAY_REST: number = 0;
-const DAY_PEAK: number = 1;
 const FIELD_ROASTER: number = 9;
 const FIELD_BLEND: number = 10;
 const FIELD_DOSE: number = 11;
@@ -117,9 +120,9 @@ export struct BeanEditPage {
       const bean: Bean | null = BeanVM.find(this.beanId);
       if (bean !== null) {
         this.name = bean.name;
-        this.gramsText = this.plainNumber(bean.grams);
-        this.consumedText = this.plainNumber(Math.max(0, bean.grams - BeanRules.remainOf(bean)));
-        this.priceText = this.plainNumber(bean.price);
+        this.gramsText = FormNumber.optionalAmountText(bean.grams);
+        this.consumedText = FormNumber.optionalAmountText(BeanFormRules.consumedOf(bean));
+        this.priceText = FormNumber.optionalMoneyText(bean.price);
         this.origin = bean.origin;
         this.roast = bean.roast;
         this.estate = bean.estate;
@@ -135,16 +138,14 @@ export struct BeanEditPage {
         this.flavors = this.copyStrings(bean.flavors);
         this.category = bean.category;
         this.composition = bean.composition;
-        this.restDays = this.clampDays(bean.restDays, BeanRules.REST_DAYS_MIN,
-          BeanRules.REST_DAYS_MAX, BeanRules.DEFAULT_REST_DAYS);
-        this.peakDays = this.clampDays(bean.peakDays, BeanRules.PEAK_DAYS_MIN,
-          BeanRules.PEAK_DAYS_MAX, BeanRules.DEFAULT_PEAK_DAYS);
-        this.doseText = this.plainNumber(bean.doseGrams);
-        this.yieldText = this.plainNumber(bean.yieldGrams);
-        this.brewSecondsText = this.plainNumber(bean.extractionSeconds);
-        this.waterTempText = this.plainNumber(bean.waterTempC);
-        this.grinderText = this.plainNumber(bean.grinderSetting);
-        this.flowText = this.plainNumber(bean.flowRate);
+        this.restDays = BeanFormRules.clampRestDays(bean.restDays);
+        this.peakDays = BeanFormRules.clampPeakDays(bean.peakDays);
+        this.doseText = FormNumber.optionalAmountText(bean.doseGrams);
+        this.yieldText = FormNumber.optionalAmountText(bean.yieldGrams);
+        this.brewSecondsText = FormNumber.optionalAmountText(bean.extractionSeconds);
+        this.waterTempText = FormNumber.optionalAmountText(bean.waterTempC);
+        this.grinderText = FormNumber.optionalAmountText(bean.grinderSetting);
+        this.flowText = FormNumber.optionalAmountText(bean.flowRate);
         this.imageUri = bean.imageUri;
       }
     }
@@ -157,24 +158,6 @@ export struct BeanEditPage {
     this.disposed = true;
     this.imageEpoch += 1;
     this.imageDraft.dispose();
-  }
-
-  private normalizeNumber(value: number): number {
-    if (!Number.isFinite(value)) {
-      return 0;
-    }
-    return Number(value.toPrecision(12));
-  }
-
-  private numberText(value: number): string {
-    return `${this.normalizeNumber(value)}`;
-  }
-
-  private plainNumber(value: number): string {
-    if (value <= 0) {
-      return '';
-    }
-    return this.numberText(value);
   }
 
   private copyNumbers(values: number[]): number[] {
@@ -214,75 +197,34 @@ export struct BeanEditPage {
   }
 
   private gramsValue(): number {
-    const value: number = Number(this.gramsText);
-    return Number.isNaN(value) ? 0 : value;
+    return FormNumber.parseAmount(this.gramsText);
   }
 
+  /** 价格保留符号与原始精度；负数由保存校验拦截，仅克价展示固定两位。 */
   private priceValue(): number {
-    const value: number = Number(this.priceText);
-    return Number.isNaN(value) ? 0 : value;
-  }
-
-  /** 选填的萃取参数：空/非法/负数均按 0（未记录）处理。 */
-  private optionalNumber(text: string): number {
-    if (text.trim().length === 0) {
-      return 0;
-    }
-    const value: number = Number(text);
-    return Number.isNaN(value) ? 0 : Math.max(0, value);
-  }
-
-  /** 累计已减少克数：留空视为 0，超过整包则截到整包。 */
-  private consumedValue(): number {
-    if (this.consumedText.trim().length === 0) {
-      return 0;
-    }
-    const value: number = Number(this.consumedText);
-    if (Number.isNaN(value)) {
-      return 0;
-    }
-    return Math.max(0, Math.min(this.gramsValue(), value));
+    return FormNumber.parseNumber(this.priceText);
   }
 
   /** 剩余克数由「整包 − 累计已减少」实时换算，不再单独输入。 */
   private remainValue(): number {
-    return this.normalizeNumber(Math.max(0, this.gramsValue() - this.consumedValue()));
-  }
-
-  private formatGrams(value: number): string {
-    return this.numberText(Math.max(0, value));
+    return BeanFormRules.remainFrom(this.gramsValue(), this.consumedText);
   }
 
   private dayValue(kind: number): number {
-    return kind === DAY_REST ? this.restDays : this.peakDays;
-  }
-
-  private clampDays(value: number, min: number, max: number, fallback: number): number {
-    if (Number.isNaN(value)) {
-      return fallback;
-    }
-    return Math.max(min, Math.min(max, value));
-  }
-
-  private dayMin(kind: number): number {
-    return kind === DAY_REST ? BeanRules.REST_DAYS_MIN : BeanRules.PEAK_DAYS_MIN;
-  }
-
-  private dayMax(kind: number): number {
-    return kind === DAY_REST ? BeanRules.REST_DAYS_MAX : BeanRules.PEAK_DAYS_MAX;
+    return kind === BeanDayKind.REST ? this.restDays : this.peakDays;
   }
 
   private canStepDay(kind: number, delta: number): boolean {
-    const next: number = this.dayValue(kind) + delta;
-    return next >= this.dayMin(kind) && next <= this.dayMax(kind);
+    return BeanFormRules.canStepDay(kind, this.dayValue(kind), delta);
   }
 
   private stepDay(kind: number, delta: number): void {
-    if (!this.canStepDay(kind, delta)) {
+    const current: number = this.dayValue(kind);
+    const next: number = BeanFormRules.nextDay(kind, current, delta);
+    if (next === current) {
       return;
     }
-    const next: number = this.dayValue(kind) + delta;
-    if (kind === DAY_REST) {
+    if (kind === BeanDayKind.REST) {
       this.restDays = next;
     } else {
       this.peakDays = next;
@@ -290,7 +232,7 @@ export struct BeanEditPage {
   }
 
   private perGramText(): string {
-    return BeanRules.pricePerGramOf(this.gramsValue(), this.priceValue()).toFixed(2);
+    return BeanFormRules.pricePerGramText(this.gramsValue(), this.priceValue());
   }
 
   private roastLabel(roast: number): Resource {
@@ -372,8 +314,9 @@ export struct BeanEditPage {
   }
 
   private isProcessSelected(process: number): boolean {
-    for (let index = 0; index < this.processes.length; index++) {
-      if (this.processes[index] === process) {
+    const processes: number[] = this.processes;
+    for (let index = 0; index < processes.length; index++) {
+      if (processes[index] === process) {
         return true;
       }
     }
@@ -381,13 +324,14 @@ export struct BeanEditPage {
   }
 
   private toggleProcess(process: number): void {
+    const processes: number[] = this.processes;
     const next: number[] = [];
     let removed: boolean = false;
-    for (let index = 0; index < this.processes.length; index++) {
-      if (this.processes[index] === process) {
+    for (let index = 0; index < processes.length; index++) {
+      if (processes[index] === process) {
         removed = true;
       } else {
-        next.push(this.processes[index]);
+        next.push(processes[index]);
       }
     }
     if (!removed) {
@@ -442,23 +386,30 @@ export struct BeanEditPage {
     if (value.length === 0) {
       return;
     }
-    for (let index = 0; index < this.flavors.length; index++) {
-      if (this.flavors[index] === value) {
-        this.flavorDraft = '';
-        return;
+    const flavors: string[] = this.flavors;
+    let duplicate: boolean = false;
+    for (let index = 0; index < flavors.length; index++) {
+      if (flavors[index] === value) {
+        duplicate = true;
+        break;
       }
     }
-    const next: string[] = this.copyStrings(this.flavors);
+    if (duplicate) {
+      this.flavorDraft = '';
+      return;
+    }
+    const next: string[] = this.copyStrings(flavors);
     next.push(value);
     this.flavors = next;
     this.flavorDraft = '';
   }
 
   private removeFlavor(target: string): void {
+    const flavors: string[] = this.flavors;
     const next: string[] = [];
-    for (let index = 0; index < this.flavors.length; index++) {
-      if (this.flavors[index] !== target) {
-        next.push(this.flavors[index]);
+    for (let index = 0; index < flavors.length; index++) {
+      if (flavors[index] !== target) {
+        next.push(flavors[index]);
       }
     }
     this.flavors = next;
@@ -632,10 +583,8 @@ export struct BeanEditPage {
     if (stateChanged) {
       events.push(new StorageEvent(BeanRules.nowStamp(), this.storageOpened, this.storageRefrigerated));
     }
-    const restDays: number = this.clampDays(this.restDays, BeanRules.REST_DAYS_MIN,
-      BeanRules.REST_DAYS_MAX, BeanRules.DEFAULT_REST_DAYS);
-    const peakDays: number = this.clampDays(this.peakDays, BeanRules.PEAK_DAYS_MIN,
-      BeanRules.PEAK_DAYS_MAX, BeanRules.DEFAULT_PEAK_DAYS);
+    const restDays: number = BeanFormRules.clampRestDays(this.restDays);
+    const peakDays: number = BeanFormRules.clampPeakDays(this.peakDays);
     const bean: Bean = new Bean(
       this.beanId.length > 0 ? this.beanId : this.draftId,
       name,
@@ -660,12 +609,12 @@ export struct BeanEditPage {
       this.storageOpened,
       this.storageRefrigerated,
       events,
-      this.optionalNumber(this.doseText),
-      this.optionalNumber(this.yieldText),
-      this.optionalNumber(this.brewSecondsText),
-      this.optionalNumber(this.waterTempText),
-      this.optionalNumber(this.grinderText),
-      this.optionalNumber(this.flowText)
+      FormNumber.parseAmount(this.doseText),
+      FormNumber.parseAmount(this.yieldText),
+      FormNumber.parseAmount(this.brewSecondsText),
+      FormNumber.parseAmount(this.waterTempText),
+      FormNumber.parseAmount(this.grinderText),
+      FormNumber.parseAmount(this.flowText)
     );
     this.submitting = true;
     this.imageEpoch += 1;
@@ -910,7 +859,7 @@ export struct BeanEditPage {
           .fontSize(AppTheme.FONT_BODY)
           .fontColor(AppTheme.TEXT_SECONDARY)
           .layoutWeight(1)
-        Text($r('app.string.beanGramsValue', this.formatGrams(this.remainValue())))
+        Text($r('app.string.beanGramsValue', FormNumber.amountText(this.remainValue())))
           .fontSize(AppTheme.FONT_HEADING)
           .fontWeight(AppTheme.WEIGHT_BOLD)
           .fontColor(AppTheme.TEXT_PRIMARY)
@@ -1206,8 +1155,8 @@ export struct BeanEditPage {
 
       Divider().color(AppTheme.DIVIDER)
 
-      this.dayStepper(DAY_REST, $r('app.string.beanRestDaysLabel'))
-      this.dayStepper(DAY_PEAK, $r('app.string.beanPeakDaysLabel'))
+      this.dayStepper(BeanDayKind.REST, $r('app.string.beanRestDaysLabel'))
+      this.dayStepper(BeanDayKind.PEAK, $r('app.string.beanPeakDaysLabel'))
 
       Text($r('app.string.beanStageAutoHint'))
         .fontSize(AppTheme.FONT_TINY)

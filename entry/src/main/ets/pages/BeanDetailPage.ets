@@ -2,6 +2,13 @@ import { HdsNavDestination } from '@kit.UIDesignKit';
 import { AppNav, AppRoutes } from '../common/AppRoutes';
 import { AppTheme, alphaColor } from '../common/AppTheme';
 import { Bean, BeanRules, RoastLevel, StorageEvent } from '../domain/bean';
+import {
+  AmountStatus,
+  BeanFormRules,
+  FormNumber,
+  remainingAfter,
+  validateAmount
+} from '../domain/library-form';
 import { BeanVM } from '../viewmodels/BeanVM';
 import { BeanImageService } from '../services/bean-image';
 import { BeanStageBar } from '../components/BeanStageBar';
@@ -107,47 +114,8 @@ export struct BeanDetailPage {
     return $r('app.string.processOther');
   }
 
-  private normalizeNumber(value: number): number {
-    if (!Number.isFinite(value)) {
-      return 0;
-    }
-    return Number(value.toPrecision(12));
-  }
-
-  private numberText(value: number): string {
-    return `${this.normalizeNumber(value)}`;
-  }
-
-  private gramsText(value: number): string {
-    return this.numberText(value);
-  }
-
-  private altitudeText(value: string): string {
-    const text: string = value.trim();
-    if (text.length === 0) {
-      return '—';
-    }
-    if (text.toLowerCase().endsWith('m')) {
-      return text;
-    }
-    return `${text} m`;
-  }
-
   private plainOrDash(value: string): string {
     return value.trim().length === 0 ? '—' : value;
-  }
-
-  /** 萃取参数为 0/未记录时显示占位符；单位由字段标签携带。 */
-  private extractionNumber(value: number): string {
-    if (value <= 0) {
-      return '—';
-    }
-    return this.numberText(value);
-  }
-
-  private perGram(): string {
-    const bean: Bean | null = this.bean;
-    return bean === null ? '0.00' : BeanRules.pricePerGram(bean).toFixed(2);
   }
 
   private shownBean(): Bean {
@@ -195,51 +163,33 @@ export struct BeanDetailPage {
     }
     const remain: number = BeanRules.remainOf(bean);
     this.deductBeanId = bean.id;
-    this.deductText = remain > 0 ? this.gramsText(Math.min(18, remain)) : '';
+    this.deductText = remain > 0 ? FormNumber.amountText(Math.min(18, remain)) : '';
     this.deductVisible = true;
   }
 
   private deductValue(): number {
-    const value: number = Number(this.deductText);
-    return Number.isNaN(value) ? 0 : value;
-  }
-
-  /** 克数输入：只保留数字与一个小数点，支持小数库存。 */
-  private gramsInput(text: string): string {
-    const normalized: string = text.replace(',', '.');
-    let result: string = '';
-    let hasDot: boolean = false;
-    for (let index = 0; index < normalized.length; index++) {
-      const ch: string = normalized.charAt(index);
-      if (ch >= '0' && ch <= '9') {
-        result += ch;
-      } else if ((ch === '.' || ch === '。') && !hasDot) {
-        hasDot = true;
-        result += '.';
-      }
-    }
-    if (result.startsWith('.')) {
-      result = `0${result}`;
-    }
-    return result;
+    return FormNumber.parseAmount(this.deductText);
   }
 
   private deductRemain(): number {
-    const bean: Bean | null = BeanVM.find(this.deductBeanId);
-    return bean === null ? 0 : this.normalizeNumber(BeanRules.remainOf(bean));
+    const bean: Bean | null = this.bean;
+    if (bean === null || bean.id !== this.deductBeanId) {
+      return 0;
+    }
+    return FormNumber.normalize(BeanRules.remainOf(bean));
   }
 
   private async confirmDeduct(): Promise<void> {
     if (this.deducting || this.deleting || this.disposed) {
       return;
     }
-    const bean: Bean | null = BeanVM.find(this.deductBeanId);
-    if (bean === null) {
+    const bean: Bean | null = this.bean;
+    if (bean === null || bean.id !== this.deductBeanId) {
       this.deductVisible = false;
       return;
     }
     const grams: number = this.deductValue();
-    if (grams <= 0 || grams > this.deductRemain()) {
+    if (validateAmount(grams, this.deductRemain()) !== AmountStatus.VALID) {
       this.toast($r('app.string.beanDeductInvalid'));
       return;
     }
@@ -261,7 +211,7 @@ export struct BeanDetailPage {
       return;
     }
     this.deductVisible = false;
-    this.toast($r('app.string.beanDeductDone', this.gramsText(grams)));
+    this.toast($r('app.string.beanDeductDone', FormNumber.amountText(grams)));
     this.refresh();
   }
 
@@ -548,7 +498,7 @@ export struct BeanDetailPage {
           .fontWeight(AppTheme.WEIGHT_BOLD)
           .fontColor(AppTheme.TEXT_PRIMARY)
           .maxLines(2)
-        Text(`¥${this.gramsText(bean.price)}（¥${this.perGram()}/g）`)
+        Text(`¥${FormNumber.moneyText(bean.price)}（¥${BeanFormRules.pricePerGramText(bean.grams, bean.price)}/g）`)
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.TEXT_SECONDARY)
         Row({ space: AppTheme.SPACE_SM }) {
@@ -691,7 +641,7 @@ export struct BeanDetailPage {
         this.detailCell($r('sys.symbol.leaf'), $r('app.string.beanVarietyLabel'),
           this.plainOrDash(bean.variety))
         this.detailCell($r('sys.symbol.mountain_2_fill'), $r('app.string.beanAltitudeLabel'),
-          this.altitudeText(bean.altitude))
+          BeanFormRules.altitudeText(bean.altitude))
       }
       .width('100%')
       .alignItems(VerticalAlign.Top)
@@ -716,27 +666,27 @@ export struct BeanDetailPage {
 
         Row() {
           this.detailCell($r('sys.symbol.bag'), $r('app.string.beanDoseLabel'),
-            this.extractionNumber(bean.doseGrams))
+            BeanFormRules.extractionText(bean.doseGrams))
           this.detailCell($r('sys.symbol.cup_fill'), $r('app.string.beanYieldLabel'),
-            this.extractionNumber(bean.yieldGrams))
+            BeanFormRules.extractionText(bean.yieldGrams))
         }
         .width('100%')
         .alignItems(VerticalAlign.Top)
 
         Row() {
           this.detailCell($r('sys.symbol.clock'), $r('app.string.beanExtractionTimeLabel'),
-            this.extractionNumber(bean.extractionSeconds))
+            BeanFormRules.extractionText(bean.extractionSeconds))
           this.detailCell($r('sys.symbol.thermometer'), $r('app.string.beanWaterTempLabel'),
-            this.extractionNumber(bean.waterTempC))
+            BeanFormRules.extractionText(bean.waterTempC))
         }
         .width('100%')
         .alignItems(VerticalAlign.Top)
 
         Row() {
           this.detailCell($r('sys.symbol.gearshape'), $r('app.string.beanGrindLabel'),
-            this.extractionNumber(bean.grinderSetting))
+            BeanFormRules.extractionText(bean.grinderSetting))
           this.detailCell($r('sys.symbol.drop'), $r('app.string.beanFlowLabel'),
-            this.extractionNumber(bean.flowRate))
+            BeanFormRules.extractionText(bean.flowRate))
         }
         .width('100%')
         .alignItems(VerticalAlign.Top)
@@ -782,11 +732,11 @@ export struct BeanDetailPage {
   bottomBar(bean: Bean) {
     Row({ space: AppTheme.SPACE_MD }) {
       Column({ space: 2 }) {
-        Text($r('app.string.beanDetailRemain', this.gramsText(BeanRules.remainOf(bean))))
+        Text($r('app.string.beanDetailRemain', FormNumber.amountText(BeanRules.remainOf(bean))))
           .fontSize(AppTheme.FONT_TITLE)
           .fontWeight(AppTheme.WEIGHT_MEDIUM)
           .fontColor(AppTheme.TEXT_PRIMARY)
-        Text($r('app.string.beanDetailTotal', this.gramsText(bean.grams)))
+        Text($r('app.string.beanDetailTotal', FormNumber.amountText(bean.grams)))
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.TEXT_TERTIARY)
       }
@@ -871,7 +821,7 @@ export struct BeanDetailPage {
           .width('100%')
 
         Row({ space: AppTheme.SPACE_SM }) {
-          Text($r('app.string.beanRemainShort', this.gramsText(this.deductRemain())))
+          Text($r('app.string.beanRemainShort', FormNumber.amountText(this.deductRemain())))
             .fontSize(AppTheme.FONT_BODY)
             .fontColor(AppTheme.TEXT_SECONDARY)
             .layoutWeight(1)
@@ -891,7 +841,7 @@ export struct BeanDetailPage {
             .borderRadius(AppTheme.SPACE_MD)
             .padding({ left: AppTheme.SPACE_MD, right: AppTheme.SPACE_MD })
             .onChange((text: string) => {
-              this.deductText = this.gramsInput(text);
+              this.deductText = FormNumber.sanitizeDecimalInput(text);
             })
           Text('g')
             .fontSize(AppTheme.FONT_CAPTION)
@@ -901,7 +851,7 @@ export struct BeanDetailPage {
         .alignItems(VerticalAlign.Center)
 
         Text($r('app.string.beanDeductAfter',
-          this.gramsText(Math.max(0, this.deductRemain() - this.deductValue()))))
+          FormNumber.amountText(remainingAfter(this.deductRemain(), this.deductValue()))))
           .fontSize(AppTheme.FONT_CAPTION)
           .fontColor(AppTheme.ACCENT)
           .width('100%')

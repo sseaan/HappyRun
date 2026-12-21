@@ -49,3 +49,5 @@ TSC="$TSC" node "$ROOT/tests/control/run.cjs"
 # 豆仓/记录库用例：真实编解码、VM 与图片草稿，仅替换平台与服务边界。
 TSC="$TSC" node "$ROOT/tests/library/run.cjs"
 TSC="$TSC" node "$ROOT/tests/library/store.cjs"
+# 表单精度与容量保真用例。
+TSC="$TSC" node "$ROOT/tests/library/form.cjs"

@@ -5,6 +5,15 @@ import { immersiveTitleBar, titleBarAction } from '../common/HdsTitleBar';
 import { CapsuleFill, GlassCapsule } from '../components/GlassCapsule';
 import { Bean, BeanRules } from '../domain/bean';
 import {
+  AmountStatus,
+  CoffeeIntakeKind,
+  CoffeeLogFormRules,
+  FormNumber,
+  remainingAfter,
+  validateAmount,
+  VolumeDraft
+} from '../domain/library-form';
+import {
   CoffeeCategory,
   CoffeeLog,
   CoffeeLogRules,
@@ -16,13 +25,13 @@ import { CoffeeLogVM } from '../viewmodels/CoffeeLogVM';
 import { STICKER_PREFIX_COFFEE, StickerImageService } from '../services/sticker-image';
 import { ImageDraft } from '../services/image-draft';
 
-const PRESET_CAFFEINE: number = 0;
-const PRESET_SUGAR: number = 1;
-const PRESET_CALORIES: number = 2;
+const PRESET_CAFFEINE: number = CoffeeIntakeKind.CAFFEINE;
+const PRESET_SUGAR: number = CoffeeIntakeKind.SUGAR;
+const PRESET_CALORIES: number = CoffeeIntakeKind.CALORIES;
 
-const INTAKE_CAFFEINE: number = 0;
-const INTAKE_SUGAR: number = 1;
-const INTAKE_CALORIES: number = 2;
+const INTAKE_CAFFEINE: number = CoffeeIntakeKind.CAFFEINE;
+const INTAKE_SUGAR: number = CoffeeIntakeKind.SUGAR;
+const INTAKE_CALORIES: number = CoffeeIntakeKind.CALORIES;
 
 /** 分段控件统一的内边距（轨道与选中单元之间留出的空隙）。 */
 const SEGMENT_INSET: number = 2;
@@ -87,8 +96,7 @@ export struct CoffeeLogEditPage {
   private originalBeanName: string = '';
   private originalDoseGrams: number = 0;
   /** 容量以原始 ml 为唯一值；切换单位只改展示，用户手改数字后才重新换算。 */
-  private volumeMl: number = 300;
-  private volumeDirty: boolean = false;
+  private volumeDraft: VolumeDraft = VolumeDraft.stored(300, VolumeUnit.ML);
 
   private categories: number[] = [
     CoffeeCategory.AMERICANO,
@@ -136,21 +144,6 @@ export struct CoffeeLogEditPage {
     return this.initialLogId.length > 0;
   }
 
-  private plainNumber(value: number): string {
-    if (!Number.isFinite(value) || value <= 0) {
-      return '';
-    }
-    return `${value}`;
-  }
-
-  private gramsText(value: number): string {
-    if (!Number.isFinite(value)) {
-      return '0';
-    }
-    const rounded: number = Math.round(value * 1000000) / 1000000;
-    return `${rounded}`;
-  }
-
   private loadLog(log: CoffeeLog): void {
     this.date = log.date.length > 0 ? log.date : CoffeeLogVM.today();
     if (log.time.length > 0) {
@@ -160,16 +153,15 @@ export struct CoffeeLogEditPage {
     if (log.category >= 0) {
       this.category = log.category;
     }
-    const displayVolume: number = CoffeeLogRules.toDisplayVolume(log.volumeMl, log.volumeUnit);
-    this.volumeMl = Math.max(0, log.volumeMl);
-    this.volumeDirty = false;
-    this.volumeUnit = log.volumeUnit;
-    this.volumeText = displayVolume > 0 ? `${displayVolume}` : '';
+    const storedVolume: VolumeDraft = VolumeDraft.stored(log.volumeMl, log.volumeUnit);
+    this.volumeDraft = storedVolume;
+    this.volumeUnit = storedVolume.unit;
+    this.volumeText = storedVolume.text;
     this.temperature = log.temperature;
     this.caffeineMg = log.caffeineMg;
     this.sugarG = log.sugarG;
     this.caloriesKcal = log.caloriesKcal;
-    this.costText = this.plainNumber(log.cost);
+    this.costText = FormNumber.optionalMoneyText(log.cost);
     this.rating = log.rating;
     this.note = log.note;
     this.template = log.template;
@@ -181,7 +173,7 @@ export struct CoffeeLogEditPage {
     this.originalDoseGrams = log.doseGrams;
     this.refreshBeans();
     if (log.doseGrams > 0) {
-      this.doseText = `${log.doseGrams}`;
+      this.doseText = FormNumber.amountText(log.doseGrams);
     } else {
       this.syncDose();
     }
@@ -407,11 +399,6 @@ export struct CoffeeLogEditPage {
     this.caloriesKcal = CoffeeLogRules.caloriesReference(category);
   }
 
-  private volumeValue(): number {
-    const value: number = Number(this.volumeText);
-    return Number.isNaN(value) ? 0 : Math.max(0, value);
-  }
-
   /** 单位分段里选中块的下标（ml 在左、oz 在右）。 */
   private unitIndex(): number {
     return this.volumeUnit === VolumeUnit.ML ? 0 : 1;
@@ -438,40 +425,30 @@ export struct CoffeeLogEditPage {
   }
 
   private effectiveVolumeMl(): number {
-    if (this.volumeDirty) {
-      return CoffeeLogRules.toMl(this.volumeValue(), this.volumeUnit);
-    }
-    return Math.max(0, this.volumeMl);
+    return this.volumeDraft.effectiveMl();
   }
 
   private onVolumeTextChanged(text: string): void {
+    this.volumeDraft = this.volumeDraft.withText(text);
     this.volumeText = text;
-    const display: number = CoffeeLogRules.toDisplayVolume(this.volumeMl, this.volumeUnit);
-    const typed: number = Number(text);
-    if (text.length > 0 && !Number.isNaN(typed) && typed === display) {
-      this.volumeDirty = false;
-    } else {
-      this.volumeDirty = true;
-    }
   }
 
   private switchVolumeUnit(unit: number): void {
-    if (unit === this.volumeUnit || this.saving || this.left) {
+    if (unit === this.volumeDraft.unit || this.saving || this.left) {
       return;
     }
     // 先保留当前原始 ml，再只改展示；来回切换不会经历 300 → 10.1oz → 299 的舍入损失。
-    const ml: number = this.effectiveVolumeMl();
-    this.volumeMl = ml;
-    this.volumeDirty = false;
+    const next: VolumeDraft = this.volumeDraft.withUnit(unit);
+    this.volumeDraft = next;
     // 选中滑块滑动 + 数值换算一起补间。
     this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseOut }, () => {
-      this.volumeUnit = unit;
-      this.volumeText = `${CoffeeLogRules.toDisplayVolume(ml, unit)}`;
+      this.volumeUnit = next.unit;
+      this.volumeText = next.text;
     });
   }
 
   private setIntake(kind: number, value: number): void {
-    const next: number = Math.max(this.intakeMin(kind), Math.min(this.intakeMax(kind), Math.round(value)));
+    const next: number = CoffeeLogFormRules.clampIntake(kind, value);
     if (kind === INTAKE_CAFFEINE) {
       this.caffeineMg = next;
     } else if (kind === INTAKE_SUGAR) {
@@ -481,35 +458,8 @@ export struct CoffeeLogEditPage {
     }
   }
 
-  private intakeMin(kind: number): number {
-    return kind === INTAKE_CAFFEINE ? CoffeeLogRules.CAFFEINE_MIN : 0;
-  }
-
-  private intakeMax(kind: number): number {
-    if (kind === INTAKE_CAFFEINE) {
-      return CoffeeLogRules.CAFFEINE_MAX;
-    }
-    return kind === INTAKE_SUGAR ? CoffeeLogRules.SUGAR_MAX : CoffeeLogRules.CALORIES_MAX;
-  }
-
-  /** 步进档位：咖啡因 15mg、糖 5g、热量 25kcal。 */
-  private intakeStepSize(kind: number): number {
-    if (kind === INTAKE_CAFFEINE) {
-      return 15;
-    }
-    return kind === INTAKE_SUGAR ? 5 : 25;
-  }
-
   private canStep(kind: number, delta: number): boolean {
-    const value: number = this.intakeValue(kind);
-    return delta < 0 ? value > this.intakeMin(kind) : value < this.intakeMax(kind);
-  }
-
-  private intakePresets(kind: number): number[] {
-    if (kind === INTAKE_CAFFEINE) {
-      return CoffeeLogRules.CAFFEINE_PRESETS;
-    }
-    return kind === INTAKE_SUGAR ? CoffeeLogRules.SUGAR_PRESETS : CoffeeLogRules.CALORIE_PRESETS;
+    return CoffeeLogFormRules.canStepIntake(kind, this.intakeValue(kind), delta);
   }
 
   private intakePresetKind(kind: number): number {
@@ -611,9 +561,11 @@ export struct CoffeeLogEditPage {
   }
 
   private selectedBean(): Bean | null {
-    for (let index = 0; index < this.beans.length; index++) {
-      if (this.beans[index].id === this.selectedBeanId) {
-        return this.beans[index];
+    const beans: Bean[] = this.beans;
+    const selectedId: string = this.selectedBeanId;
+    for (let index = 0; index < beans.length; index++) {
+      if (beans[index].id === selectedId) {
+        return beans[index];
       }
     }
     return null;
@@ -630,20 +582,16 @@ export struct CoffeeLogEditPage {
     if (bean === null) {
       return 0;
     }
-    let remain: number = BeanRules.remainOf(bean);
-    if (this.isEditing() && bean.id === this.originalBeanId && this.originalDoseGrams > 0) {
-      remain = Math.min(bean.grams, remain + this.originalDoseGrams);
-    }
-    return Math.max(0, remain);
+    return CoffeeLogFormRules.availableRemain(bean, this.isEditing(),
+      this.originalBeanId, this.originalDoseGrams);
   }
 
   private doseValue(): number {
-    const value: number = Number(this.doseText);
-    return Number.isNaN(value) ? 0 : Math.max(0, value);
+    return FormNumber.parseAmount(this.doseText);
   }
 
   private doseRemain(): number {
-    return Math.max(0, this.availableRemain() - this.doseValue());
+    return remainingAfter(this.availableRemain(), this.doseValue());
   }
 
   /** 选中豆子后优先按该豆「萃取参数 · 豆重」预填；编辑同豆时沿用原记录豆量。 */
@@ -653,27 +601,26 @@ export struct CoffeeLogEditPage {
       this.doseText = CoffeeLogRules.DEFAULT_DOSE_GRAMS.toString();
       return;
     }
-    const sameAsOriginal: boolean = this.isEditing() && bean.id === this.originalBeanId &&
-      this.originalDoseGrams > 0;
-    const suggested: number = sameAsOriginal
-      ? this.originalDoseGrams
-      : (bean.doseGrams > 0 ? bean.doseGrams : CoffeeLogRules.DEFAULT_DOSE_GRAMS);
-    const next: number = Math.min(suggested, this.availableRemain());
-    this.doseText = this.gramsText(Math.max(0, next));
+    const next: number = CoffeeLogFormRules.suggestedDose(bean, this.isEditing(),
+      this.originalBeanId, this.originalDoseGrams);
+    this.doseText = FormNumber.amountText(next);
   }
 
   private beanOptions(): SelectOption[] {
     const options: SelectOption[] = [];
     options.push({ value: $r('app.string.coffeeLogBeanNone') });
-    for (let index = 0; index < this.beans.length; index++) {
-      options.push({ value: this.beans[index].name });
+    const beans: Bean[] = this.beans;
+    for (let index = 0; index < beans.length; index++) {
+      options.push({ value: beans[index].name });
     }
     return options;
   }
 
   private beanIndex(): number {
-    for (let index = 0; index < this.beans.length; index++) {
-      if (this.beans[index].id === this.selectedBeanId) {
+    const beans: Bean[] = this.beans;
+    const selectedId: string = this.selectedBeanId;
+    for (let index = 0; index < beans.length; index++) {
+      if (beans[index].id === selectedId) {
         return index + 1;
       }
     }
@@ -686,8 +633,9 @@ export struct CoffeeLogEditPage {
       this.syncDose();
       return;
     }
-    if (index - 1 < this.beans.length) {
-      this.selectedBeanId = this.beans[index - 1].id;
+    const beans: Bean[] = this.beans;
+    if (index - 1 < beans.length) {
+      this.selectedBeanId = beans[index - 1].id;
       this.syncDose();
     }
   }
@@ -715,11 +663,12 @@ export struct CoffeeLogEditPage {
       beanId = bean.id;
       beanName = bean.name;
       dose = this.doseValue();
-      if (dose <= 0) {
+      const doseStatus: number = validateAmount(dose, this.availableRemain());
+      if (doseStatus === AmountStatus.REQUIRED) {
         this.toast($r('app.string.coffeeLogDoseRequired'));
         return;
       }
-      if (dose > this.availableRemain() + 1e-6) {
+      if (doseStatus === AmountStatus.EXCEEDS) {
         this.toast($r('app.string.coffeeLogDoseExceeds'));
         return;
       }
@@ -786,8 +735,7 @@ export struct CoffeeLogEditPage {
   }
 
   private costValue(): number {
-    const value: number = Number(this.costText);
-    return Number.isNaN(value) ? 0 : Math.max(0, value);
+    return FormNumber.parseAmount(this.costText);
   }
 
   private bottomInset(): number {
@@ -891,11 +839,11 @@ export struct CoffeeLogEditPage {
   @Builder
   intakeSliderRow(kind: number) {
     Row({ space: AppTheme.SPACE_SM }) {
-      this.stepButton(kind, -this.intakeStepSize(kind))
+      this.stepButton(kind, -CoffeeLogFormRules.intakeStep(kind))
       Slider({
         value: this.intakeValue(kind),
-        min: this.intakeMin(kind),
-        max: this.intakeMax(kind),
+        min: CoffeeLogFormRules.intakeMin(kind),
+        max: CoffeeLogFormRules.intakeMax(kind),
         step: 1,
         style: SliderStyle.OutSet
       })
@@ -906,7 +854,7 @@ export struct CoffeeLogEditPage {
         .onChange((value: number) => {
           this.setIntake(kind, Math.round(value));
         })
-      this.stepButton(kind, this.intakeStepSize(kind))
+      this.stepButton(kind, CoffeeLogFormRules.intakeStep(kind))
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
@@ -919,7 +867,7 @@ export struct CoffeeLogEditPage {
       this.intakeSliderRow(kind)
 
       Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(this.intakePresets(kind), (value: number) => {
+        ForEach(CoffeeLogFormRules.intakePresets(kind), (value: number) => {
           this.presetChip(this.intakePresetKind(kind), value)
         }, (value: number) => `preset-${kind}-${value}`)
       }
@@ -1351,7 +1299,7 @@ export struct CoffeeLogEditPage {
             .fontColor(AppTheme.TEXT_SECONDARY)
             .layoutWeight(1)
           if (this.selectedBean() !== null) {
-            Text($r('app.string.beanRemainShort', this.gramsText(this.selectedRemain())))
+            Text($r('app.string.beanRemainShort', FormNumber.amountText(this.selectedRemain())))
               .fontSize(AppTheme.FONT_TINY)
               .fontColor(AppTheme.TEXT_TERTIARY)
           }
@@ -1376,7 +1324,7 @@ export struct CoffeeLogEditPage {
 
         if (this.selectedBean() !== null && this.isEditing() &&
           this.selectedBeanId === this.originalBeanId && this.originalDoseGrams > 0) {
-          Text($r('app.string.coffeeLogEditRefundHint', this.gramsText(this.originalDoseGrams)))
+          Text($r('app.string.coffeeLogEditRefundHint', FormNumber.amountText(this.originalDoseGrams)))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.ACCENT)
             .width('100%')
@@ -1410,11 +1358,11 @@ export struct CoffeeLogEditPage {
           .width('100%')
           .alignItems(VerticalAlign.Center)
 
-          Text($r('app.string.coffeeLogBeanDeduct', this.gramsText(this.doseValue())))
+          Text($r('app.string.coffeeLogBeanDeduct', FormNumber.amountText(this.doseValue())))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.TEXT_TERTIARY)
             .width('100%')
-          Text($r('app.string.coffeeLogDoseRemain', this.gramsText(this.doseRemain())))
+          Text($r('app.string.coffeeLogDoseRemain', FormNumber.amountText(this.doseRemain())))
             .fontSize(AppTheme.FONT_TINY)
             .fontColor(AppTheme.TEXT_TERTIARY)
             .width('100%')
