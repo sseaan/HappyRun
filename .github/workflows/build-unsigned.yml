@@ -1,11 +1,12 @@
 name: Build unsigned package
 
-# 被 beta-build / release-build 复用的构建工作流：只产出 unsigned HAP / APP 与校验和。
+# 被 protocol-tests / beta-build / release-build 复用的工作流：
+# 先跑协议测试与静态质量检查，再构建 unsigned 产物；不保存任何签名材料。
 on:
   workflow_call:
     inputs:
       channel:
-        description: '构建通道：beta / release'
+        description: '构建通道：ci / beta / release'
         required: true
         type: string
     outputs:
@@ -20,14 +21,48 @@ permissions:
   contents: read
 
 jobs:
+  verify:
+    name: 测试与质量检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 安装 TypeScript
+        # TS >= 5.9；精确 pin 5.9.3，避免上游 SDK 声明漂移
+        run: npm i -g typescript@5.9.3
+
+      - name: 校验通道、标签与版本
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: python3 scripts/ci-release.py validate
+
+      - name: 协议层与业务自测
+        run: ./scripts/run-protocol-tests.sh
+
+      - name: 静态质量检查
+        run: ./scripts/check-quality.sh
+
   build:
     name: 构建 unsigned 包（${{ inputs.channel }}）
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
       version: ${{ steps.meta.outputs.version }}
       artifact: ${{ steps.meta.outputs.artifact }}
-
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -49,46 +84,31 @@ jobs:
           node-version: '20'
 
       - name: 安装 HarmonyOS SDK
+        id: ohos
         uses: ErBWs/setup-ohos@v2
         with:
           version: 26.0.0.821
           cache: true
 
-      - name: 校验工具链
-        run: |
-          hvigorw -v
-          ohpm -v
+      - name: 校验 HarmonyOS SDK 版本
+        env:
+          SDK_VERSION: ${{ steps.ohos.outputs.sdk-version }}
+          API_VERSION: ${{ steps.ohos.outputs.api-version }}
+        run: python3 scripts/ci-config.py verify-sdk
 
-      - name: 适配 CI 构建配置
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
+      - name: 校验并适配 CI 构建配置
+        run: python3 scripts/ci-config.py prepare
 
-          # 1) 去掉签名配置：CI 只产出 unsigned 包
-          path = Path('build-profile.json5')
-          text = path.read_text(encoding='utf-8')
-          text = text.replace('"signingConfig": "default",\n      ', '')
-          text = text.replace('"signingConfig": "default",', '')
-          path.write_text(text, encoding='utf-8')
+      - name: 安装 TypeScript
+        # TS >= 5.9；精确 pin 5.9.3，避免上游 SDK 声明漂移
+        run: npm i -g typescript@5.9.3
 
-          # 2) targetSdkVersion / modelVersion 对齐 CI 侧 SDK（26.0.0.821）
-          for name in ['build-profile.json5', 'hvigor/hvigor-config.json5', 'oh-package.json5']:
-              file = Path(name)
-              current = file.read_text(encoding='utf-8')
-              patched = current.replace('"26.0.1"', '"26.0.0"')
-              if patched != current:
-                  file.write_text(patched, encoding='utf-8')
-          PY
+      - name: 全量 TS 严格类型检查（含 HarmonyOS SDK 声明）
+        run: node scripts/check-types.cjs
 
       - name: 读取版本号
         id: meta
-        run: |
-          VERSION="$(python3 -c "import re;s=open('AppScope/app.json5',encoding='utf-8').read();print(re.search(r'\"versionName\"\s*:\s*\"([^\"]+)\"',s).group(1))")"
-          CODE="$(python3 -c "import re;s=open('AppScope/app.json5',encoding='utf-8').read();print(re.search(r'\"versionCode\"\s*:\s*([0-9]+)',s).group(1))")"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "versionCode=$CODE" >> "$GITHUB_OUTPUT"
-          echo "artifact=happyrun-${VERSION}-unsigned" >> "$GITHUB_OUTPUT"
-          echo "版本：$VERSION（$CODE）"
+        run: python3 scripts/ci-config.py meta
 
       - name: 构建 unsigned HAP
         run: |
@@ -98,41 +118,18 @@ jobs:
             --no-daemon
 
       - name: 构建 unsigned APP
-        continue-on-error: true
+        if: ${{ inputs.channel != 'ci' }}
         run: |
           hvigorw assembleApp --mode project \
             -p product=default \
             -p buildMode=release \
             --no-daemon
 
-      - name: 收集产物并生成校验和
-        run: |
-          set -euo pipefail
-          VERSION='${{ steps.meta.outputs.version }}'
-          mkdir -p dist
-
-          HAP="$(find entry/build -type f -name '*unsigned*.hap' | head -n 1 || true)"
-          if [ -z "$HAP" ]; then
-            HAP="$(find entry/build -type f -name '*.hap' | head -n 1 || true)"
-          fi
-          if [ -z "$HAP" ]; then
-            echo "未找到 HAP 产物"
-            find entry/build -type f -name '*.hap' -print || true
-            exit 1
-          fi
-          cp "$HAP" "dist/happyrun-${VERSION}-unsigned.hap"
-
-          APP="$(find build entry/build -type f -name '*.app' 2>/dev/null | head -n 1 || true)"
-          if [ -n "$APP" ]; then
-            # GitHub Release 不允许 .app 作为资产扩展名，压成 zip 再上传。
-            zip -j -q "dist/happyrun-${VERSION}-unsigned-app.zip" "$APP"
-          else
-            echo "未找到 APP 产物，仅发布 HAP"
-          fi
-
-          cd dist
-          sha256sum ./* > SHA256SUMS.txt
-          ls -lh
+      - name: 严格收集 unsigned 产物并生成校验和
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: python3 scripts/ci-artifacts.py collect
 
       - name: 上传 unsigned 包
         uses: actions/upload-artifact@v4

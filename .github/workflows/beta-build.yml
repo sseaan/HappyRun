@@ -1,6 +1,6 @@
 name: Beta build
 
-# Beta 通道：推送 v*-beta* 标签或手动触发 → 构建 unsigned 包 → 发布预发布（Prerelease）。
+# Beta 通道：推送 v*-beta* 标签或手动触发 → 测试+质量检查 → unsigned HAP/APP → 预发布。
 on:
   push:
     tags:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: beta-build-${{ github.ref }}
@@ -16,56 +16,67 @@ concurrency:
 
 jobs:
   build:
-    name: 构建 unsigned 包
+    name: 测试、质量检查与 unsigned 构建
     uses: ./.github/workflows/build-unsigned.yml
     with:
       channel: beta
+    permissions:
+      contents: read
 
   publish:
     name: 发布 Beta 预发布包
     needs: build
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
+      - name: 检出仓库（用于标签校验与变更摘要）
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: 下载构建产物
         uses: actions/download-artifact@v4
         with:
           name: ${{ needs.build.outputs.artifact }}
           path: dist
 
-      - name: 计算版本与标签
-        id: tag
-        run: |
-          VERSION='${{ needs.build.outputs.version }}'
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="v${VERSION}-beta"
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "标签：$TAG"
+      - name: 校验标签与版本
+        id: meta
+        env:
+          CHANNEL: beta
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: python3 scripts/ci-release.py validate
+
+      - name: 校验产物与校验和
+        env:
+          CHANNEL: beta
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: python3 scripts/ci-artifacts.py verify
+
+      - name: 生成 Release 说明
+        env:
+          CHANNEL: beta
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          RELEASE_NOTES_FILE: ${{ runner.temp }}/happyrun-release-notes.md
+        run: python3 scripts/ci-release.py notes
 
       - name: 创建 / 更新 Beta Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: HappyRun ${{ steps.tag.outputs.version }} Beta
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: HappyRun ${{ steps.meta.outputs.version }} Beta
           prerelease: true
           make_latest: false
           files: dist/*
           fail_on_unmatched_files: true
-          body: |
-            HappyRun ${{ steps.tag.outputs.version }} Beta（内部测试包）
-
-            **构建信息**
-            - 通道：Beta（预发布）
-            - 提交：${{ github.sha }}
-            - 产物：unsigned HAP / APP + `SHA256SUMS.txt`
-
-            **安装说明**
-            - 本包**未签名**：不能直接 `hdc install`（会返回 `9568332`）。请用 DevEco Studio 的自动签名对下载的 HAP 重新签名后再安装，或直接使用本地签名构建。
-            - 真机核验清单见仓库 `docs/release.md` §3（含 3 项 B 级协议证据待实测）。
-
-            **变更**
-            - 详见仓库提交历史与 `AGENT.md`。
+          body_path: ${{ runner.temp }}/happyrun-release-notes.md

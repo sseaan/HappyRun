@@ -1,6 +1,7 @@
 name: Release build
 
-# Release 通道：推送 v* 正式标签（不以 -beta 结尾）或手动触发 → 构建 unsigned 包 → 发布正式 Release。
+# Release 通道：推送 v* 正式标签（非 beta）或手动触发 → 测试+质量检查
+# → unsigned HAP/APP → 正式 Release。PR 不可发布。
 on:
   push:
     tags:
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-build-${{ github.ref }}
@@ -16,21 +17,25 @@ concurrency:
 
 jobs:
   build:
-    name: 构建 unsigned 包
-    # Beta 标签（v*-beta*）由 beta-build 负责，这里跳过。
-    if: ${{ !contains(github.ref_name, 'beta') }}
+    name: 测试、质量检查与 unsigned 构建
+    # Beta 标签由 beta-build 负责，这里跳过；手动触发不受分支名影响。
+    if: ${{ github.event_name != 'push' || !contains(github.ref_name, 'beta') }}
     uses: ./.github/workflows/build-unsigned.yml
     with:
       channel: release
+    permissions:
+      contents: read
 
   publish:
     name: 发布正式包
     needs: build
-    if: ${{ !contains(github.ref_name, 'beta') }}
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'push' || !contains(github.ref_name, 'beta')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
-      - name: 检出仓库（用于生成变更摘要）
+      - name: 检出仓库（用于标签校验与变更摘要）
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -41,57 +46,40 @@ jobs:
           name: ${{ needs.build.outputs.artifact }}
           path: dist
 
-      - name: 计算版本与标签
-        id: tag
-        run: |
-          VERSION='${{ needs.build.outputs.version }}'
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="v${VERSION}"
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "标签：$TAG"
+      - name: 校验标签与版本
+        id: meta
+        env:
+          CHANNEL: release
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: python3 scripts/ci-release.py validate
 
-      - name: 生成变更摘要
-        id: notes
-        run: |
-          TAG='${{ steps.tag.outputs.tag }}'
-          PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
-          if [ -z "$PREV" ]; then
-            RANGE="$TAG"
-            echo "范围：$TAG（无上一个标签）"
-          else
-            RANGE="${PREV}..${TAG}"
-            echo "范围：$RANGE"
-          fi
-          {
-            echo "changes<<CHANGES_EOF"
-            git log --no-merges --pretty='- %s（%h）' "$RANGE" | head -80
-            echo "CHANGES_EOF"
-          } >> "$GITHUB_OUTPUT"
+      - name: 校验产物与校验和
+        env:
+          CHANNEL: release
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: python3 scripts/ci-artifacts.py verify
+
+      - name: 生成 Release 说明
+        env:
+          CHANNEL: release
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          RELEASE_NOTES_FILE: ${{ runner.temp }}/happyrun-release-notes.md
+        run: python3 scripts/ci-release.py notes
 
       - name: 创建 / 更新正式 Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: HappyRun ${{ steps.tag.outputs.version }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: HappyRun ${{ steps.meta.outputs.version }}
           prerelease: false
           make_latest: true
           files: dist/*
           fail_on_unmatched_files: true
-          body: |
-            HappyRun ${{ steps.tag.outputs.version }}（正式包）
-
-            **变更摘要**（自上一個标签以来的提交，完整说明见仓库 `AGENT.md` / `docs/design.md`）
-            ${{ steps.notes.outputs.changes }}
-
-            **构建信息**
-            - 通道：Release
-            - 提交：${{ github.sha }}
-            - 产物：unsigned HAP / APP + `SHA256SUMS.txt`
-
-            **安装说明**
-            - 本包**未签名**：上架需在 DevEco Studio 用发布证书重新签名；真机安装请自行签名。
-            - 真机核验清单见仓库 `docs/release.md` §3。
+          body_path: ${{ runner.temp }}/happyrun-release-notes.md
