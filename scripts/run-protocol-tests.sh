@@ -51,3 +51,5 @@ TSC="$TSC" node "$ROOT/tests/library/run.cjs"
 TSC="$TSC" node "$ROOT/tests/library/store.cjs"
 # 表单精度与容量保真用例。
 TSC="$TSC" node "$ROOT/tests/library/form.cjs"
+# 贴纸、大图解码/分割串行与咖啡描边用例。
+TSC="$TSC" node "$ROOT/tests/library/sticker.cjs"

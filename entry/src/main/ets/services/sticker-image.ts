@@ -4,25 +4,32 @@ import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { subjectSegmentation } from '@kit.CoreVisionKit';
 import { StorageService } from './storage';
+import { StickerOutlineRunner } from './sticker-outline';
 
 /** 沙箱文件名前缀：区分豆子与咖啡贴纸，便于排查与清理。 */
 export const STICKER_PREFIX_BEAN: string = 'bean';
 export const STICKER_PREFIX_COFFEE: string = 'coffee';
 
-/** 咖啡贴纸白边：输出最长边、描边比例（相对主体短边，夹在 5–18px）。 */
+/** 分割输入最长边上限：豆子与咖啡共用，解码前按元数据等比缩小且不放大。 */
+export const STICKER_SEGMENT_MAX_SIDE: number = 2048;
+/** 元数据尺寸合理性上限：异常尺寸直接拒绝，不退回无限制解码。 */
+const STICKER_SOURCE_MAX_SIDE: number = 65535;
+/** 咖啡贴纸描边前前景最长边上限。 */
 const STICKER_MAX_SIDE: number = 900;
-const STICKER_OUTLINE_RATIO: number = 0.025;
-const STICKER_OUTLINE_MIN: number = 5;
-const STICKER_OUTLINE_MAX: number = 18;
-/** alpha 低于该值视为背景；倒角距离权重 5/7 近似欧氏距离。 */
-const STICKER_ALPHA_THRESHOLD: number = 24;
-const STICKER_CHAMFER_ORTH: number = 5;
-const STICKER_CHAMFER_DIAG: number = 7;
-const STICKER_DIST_INF: number = 1 << 28;
+/** 描边输入像素缓冲大小上限（900px RGBA 含行填充远小于该值）。 */
+const STICKER_MAX_OUTLINE_SOURCE_BYTES: number = 16 * 1024 * 1024;
 /** 沙箱文件名安全长度与同毫秒去重序列。 */
 const STICKER_OWNER_MAX_LENGTH: number = 40;
 const STICKER_NAME_MAX_LENGTH: number = 160;
 let stickerFileSerial: number = 0;
+/** 分割任务串行队列：上一个任务成功或失败后都会继续下一个，不会卡队列。 */
+let segmentationTail: Promise<void> = Promise.resolve();
+
+/** 解码目标尺寸（纯数据，便于测试与复用）。 */
+export interface StickerSize {
+  width: number;
+  height: number;
+}
 
 class StickerTarget {
   readonly finalPath: string;
@@ -31,6 +38,62 @@ class StickerTarget {
   constructor(finalPath: string, tempPath: string) {
     this.finalPath = finalPath;
     this.tempPath = tempPath;
+  }
+}
+
+function isValidPixelSize(width: number, height: number): boolean {
+  return Number.isInteger(width) && Number.isInteger(height) &&
+    width > 0 && height > 0 &&
+    width <= STICKER_SOURCE_MAX_SIDE && height <= STICKER_SOURCE_MAX_SIDE;
+}
+
+/**
+ * 根据原图元数据计算等比解码目标尺寸：最长边不超过 STICKER_SEGMENT_MAX_SIDE，
+ * 原本不超过上限时不放大。任何非正、非整数、非有限或异常超大尺寸返回 null，
+ * 调用方不得回退到无 desiredSize 的无限解码。
+ */
+export function segmentationDesiredSize(width: number, height: number): StickerSize | null {
+  if (!isValidPixelSize(width, height)) {
+    return null;
+  }
+  const maxSide: number = Math.max(width, height);
+  const ratio: number = Math.min(1, STICKER_SEGMENT_MAX_SIDE / maxSide);
+  const desiredWidth: number = Math.min(STICKER_SEGMENT_MAX_SIDE,
+    Math.max(1, Math.round(width * ratio)));
+  const desiredHeight: number = Math.min(STICKER_SEGMENT_MAX_SIDE,
+    Math.max(1, Math.round(height * ratio)));
+  const size: StickerSize = { width: desiredWidth, height: desiredHeight };
+  return size;
+}
+
+/** 读取 PixelMap 信息并确保最长边不超过上限；超出时等比缩小一次后复核。 */
+async function readPixelMapInfoWithinLimit(map: image.PixelMap,
+  maxSideLimit: number): Promise<image.ImageInfo | null> {
+  try {
+    let info: image.ImageInfo = await map.getImageInfo();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (info === null || info === undefined || info.size === null || info.size === undefined) {
+        return null;
+      }
+      const width: number = info.size.width;
+      const height: number = info.size.height;
+      if (!isValidPixelSize(width, height)) {
+        return null;
+      }
+      const maxSide: number = Math.max(width, height);
+      if (maxSide <= maxSideLimit) {
+        return info;
+      }
+      if (attempt > 0) {
+        return null;
+      }
+      const ratio: number = maxSideLimit / maxSide;
+      await map.scale(ratio, ratio, image.AntiAliasingLevel.HIGH);
+      info = await map.getImageInfo();
+    }
+    return null;
+  } catch (error) {
+    return null;
   }
 }
 
@@ -96,22 +159,22 @@ function isGeneratedStickerName(name: string): boolean {
     STICKER_FILE_PATTERN.test(name);
 }
 
-function closeFileQuietly(file: fileIo.File | null): void {
+async function closeFileQuietly(file: fileIo.File | null): Promise<void> {
   if (file === null) {
     return;
   }
   try {
-    fileIo.closeSync(file);
+    await fileIo.close(file);
   } catch (error) {
   }
 }
 
-function unlinkQuietly(path: string): void {
+async function unlinkQuietly(path: string): Promise<void> {
   if (path.length === 0) {
     return;
   }
   try {
-    fileIo.unlinkSync(path);
+    await fileIo.unlink(path);
   } catch (error) {
   }
 }
@@ -124,6 +187,114 @@ async function releasePixelMapQuietly(map: image.PixelMap | null): Promise<void>
     await map.release();
   } catch (error) {
   }
+}
+
+async function releaseImageSourceQuietly(source: image.ImageSource | null): Promise<void> {
+  if (source === null) {
+    return;
+  }
+  try {
+    await source.release();
+  } catch (error) {
+  }
+}
+
+/** 收集所有需要释放的 PixelMap（含 fullSubject 与全部 subjectDetails），按引用去重。 */
+function ownPixelMap(maps: image.PixelMap[], map: image.PixelMap | null | undefined): void {
+  if (map === null || map === undefined) {
+    return;
+  }
+  if (maps.indexOf(map) >= 0) {
+    return;
+  }
+  maps.push(map);
+}
+
+/** 每个 PixelMap 恰好释放一次；单个 release 失败不影响其余释放。 */
+async function releasePixelMapsQuietly(maps: image.PixelMap[]): Promise<void> {
+  const length: number = maps.length;
+  for (let index = length - 1; index >= 0; index--) {
+    const map: image.PixelMap = maps[index];
+    try {
+      await map.release();
+    } catch (error) {
+    }
+  }
+  maps.length = 0;
+}
+
+/** 尽早释放不再使用的 PixelMap（按引用跳过保留项），其余留待 finally 兜底。 */
+async function releaseOwnedMapsExcept(owned: image.PixelMap[], keep: image.PixelMap | null): Promise<void> {
+  const remaining: image.PixelMap[] = [];
+  const releasing: image.PixelMap[] = [];
+  for (let index = 0; index < owned.length; index++) {
+    const map: image.PixelMap = owned[index];
+    if (keep !== null && map === keep) {
+      remaining.push(map);
+    } else {
+      releasing.push(map);
+    }
+  }
+  owned.length = 0;
+  for (let index = 0; index < remaining.length; index++) {
+    owned.push(remaining[index]);
+  }
+  await releasePixelMapsQuietly(releasing);
+}
+
+/**
+ * 从分割结果中选取前景并登记全部前景 PixelMap 的所有权。
+ * fullSubject 与 subjectDetails 中的每一份 PixelMap（即使未被选中）都会登记，
+ * 由调用方 finally 统一恰好释放一次。
+ */
+function collectSegmentationMaps(result: subjectSegmentation.SegmentationResult,
+  owned: image.PixelMap[]): image.PixelMap | null {
+  if (result === null || result === undefined) {
+    return null;
+  }
+  const details: subjectSegmentation.SubjectResult[] | undefined = result.subjectDetails;
+  let firstDetail: image.PixelMap | null = null;
+  if (details !== undefined && details !== null) {
+    for (let index = 0; index < details.length; index++) {
+      const detail: subjectSegmentation.SubjectResult = details[index];
+      if (detail === undefined || detail === null) {
+        continue;
+      }
+      const detailMap: image.PixelMap = detail.foregroundImage;
+      ownPixelMap(owned, detailMap);
+      if (index === 0 && detailMap !== undefined && detailMap !== null) {
+        firstDetail = detailMap;
+      }
+    }
+  }
+  let fullMap: image.PixelMap | null = null;
+  const fullSubject: subjectSegmentation.SubjectResult = result.fullSubject;
+  if (fullSubject !== undefined && fullSubject !== null) {
+    const subjectMap: image.PixelMap = fullSubject.foregroundImage;
+    ownPixelMap(owned, subjectMap);
+    if (subjectMap !== undefined && subjectMap !== null) {
+      fullMap = subjectMap;
+    }
+  }
+  const hasDetails: boolean = details !== undefined && details !== null && details.length > 0;
+  if (hasDetails) {
+    return firstDetail;
+  }
+  if (result.subjectCount > 0) {
+    return fullMap;
+  }
+  return null;
+}
+
+/** 串行执行分割/抠图任务；上一个任务无论成功或异常都不会阻塞后续任务。 */
+function enqueueSegmentationTask(task: () => Promise<string | null>): Promise<string | null> {
+  const result: Promise<string | null> = segmentationTail.then(
+    (): Promise<string | null> => task(),
+    (): Promise<string | null> => task());
+  segmentationTail = result.then((): void => {
+  }, (): void => {
+  });
+  return result;
 }
 
 /**
@@ -159,18 +330,19 @@ export class StickerImageService {
         return null;
       }
       tempPath = target.tempPath;
-      sourceFile = fileIo.openSync(result.photoUris[0], fileIo.OpenMode.READ_ONLY);
-      fileIo.copyFileSync(sourceFile.fd, tempPath);
-      closeFileQuietly(sourceFile);
+      sourceFile = await fileIo.open(result.photoUris[0], fileIo.OpenMode.READ_ONLY);
+      await fileIo.copyFile(sourceFile.fd, tempPath);
+      const openedSource: fileIo.File = sourceFile;
       sourceFile = null;
-      fileIo.renameSync(tempPath, target.finalPath);
+      await closeFileQuietly(openedSource);
+      await fileIo.rename(tempPath, target.finalPath);
       tempPath = '';
       return `file://${target.finalPath}`;
     } catch (error) {
       return null;
     } finally {
-      closeFileQuietly(sourceFile);
-      unlinkQuietly(tempPath);
+      await closeFileQuietly(sourceFile);
+      await unlinkQuietly(tempPath);
     }
   }
 
@@ -182,6 +354,7 @@ export class StickerImageService {
   /**
    * 抠图：用系统主体分割提取豆袋/杯子等主体，输出透明 PNG。
    * 设备不支持或未识别到主体时返回 null，由调用方回退原图。
+   * 任务内部串行执行，避免多个大图解码/分割同时抢占系统资源。
    */
   static async cutout(originUri: string, prefix: string, ownerId: string): Promise<string | null> {
     const context: common.Context | null = StorageService.appContext();
@@ -194,88 +367,133 @@ export class StickerImageService {
     if (!canIUse('SystemCapability.AI.Vision.SubjectSegmentation')) {
       return null;
     }
-    const sourcePath: string = originUri.startsWith('file://') ? originUri.substring(7) : originUri;
-    let pixelMap: image.PixelMap | null = null;
-    let foreground: image.PixelMap | null = null;
-    let outlined: image.PixelMap | null = null;
-    let imageSource: image.ImageSource | null = null;
+    try {
+      return await enqueueSegmentationTask(
+        (): Promise<string | null> =>
+          StickerImageService.cutoutExclusive(originUri, prefix, ownerId, context));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /** 按元数据等比生成 desiredSize 解码分割输入；异常尺寸直接拒绝，绝不无限解码。 */
+  private static async decodeSegmentationInput(sourcePath: string): Promise<image.PixelMap | null> {
     let inputFile: fileIo.File | null = null;
+    let imageSource: image.ImageSource | null = null;
+    let pixelMap: image.PixelMap | null = null;
+    try {
+      inputFile = await fileIo.open(sourcePath, fileIo.OpenMode.READ_ONLY);
+      imageSource = image.createImageSource(inputFile.fd);
+      const metadata: image.ImageInfo = await imageSource.getImageInfo();
+      if (metadata === null || metadata === undefined ||
+        metadata.size === null || metadata.size === undefined) {
+        return null;
+      }
+      const desired: StickerSize | null =
+        segmentationDesiredSize(metadata.size.width, metadata.size.height);
+      if (desired === null) {
+        return null;
+      }
+      const decodingOptions: image.DecodingOptions = {
+        desiredSize: { width: desired.width, height: desired.height },
+        desiredPixelFormat: image.PixelMapFormat.RGBA_8888
+      };
+      pixelMap = await imageSource.createPixelMap(decodingOptions);
+      if (pixelMap === null || pixelMap === undefined) {
+        return null;
+      }
+      // 极少数平台忽略 desiredSize 时兜底缩小，仍保证分割输入不超过上限。
+      if (await readPixelMapInfoWithinLimit(pixelMap, STICKER_SEGMENT_MAX_SIDE) === null) {
+        return null;
+      }
+      const result: image.PixelMap = pixelMap;
+      pixelMap = null;
+      return result;
+    } catch (error) {
+      return null;
+    } finally {
+      await releasePixelMapQuietly(pixelMap);
+      await releaseImageSourceQuietly(imageSource);
+      await closeFileQuietly(inputFile);
+    }
+  }
+
+  /** 分割 + 描边 + 打包入库；由串行队列独占执行，finally 释放全部 PixelMap。 */
+  private static async cutoutExclusive(originUri: string, prefix: string, ownerId: string,
+    context: common.Context): Promise<string | null> {
+    const sourcePath: string = originUri.startsWith('file://') ? originUri.substring(7) : originUri;
+    const ownedMaps: image.PixelMap[] = [];
+    let segmentationTouched: boolean = false;
     let outFile: fileIo.File | null = null;
     let packer: image.ImagePacker | null = null;
     let tempPath: string = '';
     try {
-      inputFile = fileIo.openSync(sourcePath, fileIo.OpenMode.READ_ONLY);
-      imageSource = image.createImageSource(inputFile.fd);
-      pixelMap = await imageSource.createPixelMap({
-        desiredPixelFormat: image.PixelMapFormat.RGBA_8888
-      });
-      closeFileQuietly(inputFile);
-      inputFile = null;
+      const inputMap: image.PixelMap | null = await StickerImageService.decodeSegmentationInput(sourcePath);
+      if (inputMap === null) {
+        return null;
+      }
+      ownPixelMap(ownedMaps, inputMap);
 
+      segmentationTouched = true;
       const ready: boolean = await subjectSegmentation.init();
       if (!ready) {
         return null;
       }
       const result: subjectSegmentation.SegmentationResult =
-        await subjectSegmentation.doSegmentation({ pixelMap: pixelMap }, {
+        await subjectSegmentation.doSegmentation({ pixelMap: inputMap }, {
           maxCount: 1,
           enableSubjectDetails: true,
           enableSubjectForegroundImage: true
         });
-      const details: subjectSegmentation.SubjectResult[] | undefined = result.subjectDetails;
-      if (details !== undefined && details.length > 0) {
-        foreground = details[0].foregroundImage;
-      } else if (result.subjectCount > 0) {
-        foreground = result.fullSubject.foregroundImage;
-      }
+      const foreground: image.PixelMap | null = collectSegmentationMaps(result, ownedMaps);
       if (foreground === null) {
         return null;
       }
+      // 描边/打包前释放已不再使用的分割输入与其他非前景 PixelMap，降低峰值内存。
+      await releaseOwnedMapsExcept(ownedMaps, foreground);
 
-      // 咖啡贴纸需要白色描边；豆子保持原样。
+      // 咖啡贴纸需要白色描边；豆子保持原样。描边在 TaskPool 中计算，失败回退无描边前景。
+      let output: image.PixelMap = foreground;
       if (prefix === STICKER_PREFIX_COFFEE) {
-        outlined = await StickerImageService.withWhiteOutline(foreground);
+        const outlined: image.PixelMap | null = await StickerImageService.withWhiteOutline(foreground);
+        if (outlined !== null) {
+          ownPixelMap(ownedMaps, outlined);
+          output = outlined;
+        }
       }
-      const output: image.PixelMap = outlined === null ? foreground : outlined;
 
       const target: StickerTarget | null = allocateStickerPath(context.filesDir, prefix, ownerId, true);
       if (target === null) {
         return null;
       }
       tempPath = target.tempPath;
-      outFile = fileIo.openSync(tempPath,
+      outFile = await fileIo.open(tempPath,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       packer = image.createImagePacker();
       await packer.packToFile(output, outFile.fd, { format: 'image/png', quality: 100 });
-      closeFileQuietly(outFile);
+      const openedOut: fileIo.File = outFile;
       outFile = null;
-      fileIo.renameSync(tempPath, target.finalPath);
+      await closeFileQuietly(openedOut);
+      await fileIo.rename(tempPath, target.finalPath);
       tempPath = '';
       return `file://${target.finalPath}`;
     } catch (error) {
       return null;
     } finally {
-      closeFileQuietly(outFile);
-      closeFileQuietly(inputFile);
+      await closeFileQuietly(outFile);
       if (packer !== null) {
         try {
           await packer.release();
         } catch (error) {
         }
       }
-      unlinkQuietly(tempPath);
-      await releasePixelMapQuietly(outlined);
-      await releasePixelMapQuietly(foreground);
-      await releasePixelMapQuietly(pixelMap);
-      if (imageSource !== null) {
+      await unlinkQuietly(tempPath);
+      await releasePixelMapsQuietly(ownedMaps);
+      if (segmentationTouched) {
         try {
-          await imageSource.release();
+          await subjectSegmentation.release();
         } catch (error) {
         }
-      }
-      try {
-        await subjectSegmentation.release();
-      } catch (error) {
       }
     }
   }
@@ -283,22 +501,19 @@ export class StickerImageService {
   /**
    * 给抠图加一圈白色描边（咖啡贴纸用）。
    *
-   * 先把过大的前景缩到 900px 内，再按 alpha 求主体包围盒，裁到「包围盒 + 边距」；
-   * 用 5-7 倒角距离变换做 alpha 膨胀，最后输出新的透明 PNG PixelMap。
-   * 任何一步失败都返回 null，由调用方回退无描边原图。豆子贴纸不走这里。
+   * 先把过大的前景缩到 900px 内，再读取像素并校验 stride/缓冲；
+   * 多轮像素计算（包围盒、裁剪、5-7 倒角距离变换、白边羽化）在 TaskPool 池线程执行，
+   * 输入缓冲通过 transferList 转移避免二次拷贝。任何一步失败返回 null，由调用方回退无描边原图。
    */
   private static async withWhiteOutline(source: image.PixelMap): Promise<image.PixelMap | null> {
     try {
-      let info: image.ImageInfo = source.getImageInfoSync();
-      const maxSide: number = Math.max(info.size.width, info.size.height);
-      if (maxSide > STICKER_MAX_SIDE) {
-        const ratio: number = STICKER_MAX_SIDE / maxSide;
-        await source.scale(ratio, ratio, image.AntiAliasingLevel.HIGH);
-        info = source.getImageInfoSync();
+      const info: image.ImageInfo | null = await readPixelMapInfoWithinLimit(source, STICKER_MAX_SIDE);
+      if (info === null) {
+        return null;
       }
       const width: number = info.size.width;
       const height: number = info.size.height;
-      if (width <= 0 || height <= 0 || info.alphaType === image.AlphaType.OPAQUE) {
+      if (info.alphaType === image.AlphaType.OPAQUE) {
         return null;
       }
       const bgra: boolean = info.pixelFormat === image.PixelMapFormat.BGRA_8888;
@@ -306,156 +521,38 @@ export class StickerImageService {
         return null;
       }
 
-      const stride: number = info.stride > 0 ? info.stride : width * 4;
-      const srcBuffer: ArrayBuffer = new ArrayBuffer(source.getPixelBytesNumber());
-      await source.readPixelsToBuffer(srcBuffer);
-      const src: Uint8Array = new Uint8Array(srcBuffer);
-
-      // 主体 alpha 包围盒；裁剪后贴纸在列表/月历里更饱满，也给描边留出边距。
-      let left: number = width;
-      let top: number = height;
-      let right: number = -1;
-      let bottom: number = -1;
-      for (let y = 0; y < height; y++) {
-        const row: number = y * stride;
-        for (let x = 0; x < width; x++) {
-          if (src[row + x * 4 + 3] >= STICKER_ALPHA_THRESHOLD) {
-            if (x < left) {
-              left = x;
-            }
-            if (x > right) {
-              right = x;
-            }
-            if (y < top) {
-              top = y;
-            }
-            if (y > bottom) {
-              bottom = y;
-            }
-          }
-        }
+      const minStride: number = width * 4;
+      if (!Number.isSafeInteger(minStride)) {
+        return null;
       }
-      if (right < left || bottom < top) {
+      const reportedStride: number = info.stride;
+      let stride: number = minStride;
+      if (reportedStride !== undefined && reportedStride !== null && reportedStride !== 0) {
+        if (!Number.isInteger(reportedStride) || reportedStride < minStride) {
+          return null;
+        }
+        stride = reportedStride;
+      }
+      const requiredBytes: number = stride * height;
+      if (!Number.isSafeInteger(requiredBytes) || requiredBytes <= 0) {
+        return null;
+      }
+      const pixelBytes: number = source.getPixelBytesNumber();
+      if (!Number.isInteger(pixelBytes) || pixelBytes < requiredBytes ||
+        pixelBytes > STICKER_MAX_OUTLINE_SOURCE_BYTES) {
         return null;
       }
 
-      const subjectWidth: number = right - left + 1;
-      const subjectHeight: number = bottom - top + 1;
-      const radius: number = Math.min(STICKER_OUTLINE_MAX,
-        Math.max(STICKER_OUTLINE_MIN,
-          Math.round(Math.min(subjectWidth, subjectHeight) * STICKER_OUTLINE_RATIO)));
-      const pad: number = radius + 2;
-      const outWidth: number = subjectWidth + pad * 2;
-      const outHeight: number = subjectHeight + pad * 2;
-      const outBuffer: ArrayBuffer = new ArrayBuffer(outWidth * outHeight * 4);
-      const pixels: Uint8Array = new Uint8Array(outBuffer);
-      const mask: Uint8Array = new Uint8Array(outWidth * outHeight);
-
-      for (let y = 0; y < outHeight; y++) {
-        const sy: number = top - pad + y;
-        if (sy < 0 || sy >= height) {
-          continue;
-        }
-        for (let x = 0; x < outWidth; x++) {
-          const sx: number = left - pad + x;
-          if (sx < 0 || sx >= width) {
-            continue;
-          }
-          const srcOffset: number = sy * stride + sx * 4;
-          const alpha: number = src[srcOffset + 3];
-          if (alpha === 0) {
-            continue;
-          }
-          const outOffset: number = (y * outWidth + x) * 4;
-          pixels[outOffset] = bgra ? src[srcOffset + 2] : src[srcOffset];
-          pixels[outOffset + 1] = src[srcOffset + 1];
-          pixels[outOffset + 2] = bgra ? src[srcOffset] : src[srcOffset + 2];
-          pixels[outOffset + 3] = alpha;
-          if (alpha >= STICKER_ALPHA_THRESHOLD) {
-            mask[y * outWidth + x] = 1;
-          }
-        }
-      }
-
-      // 5-7 倒角距离变换：正向 + 反向两次扫描，得到每个背景像素到主体的近似距离。
-      const total: number = outWidth * outHeight;
-      const dist: Int32Array = new Int32Array(total);
-      for (let index = 0; index < total; index++) {
-        dist[index] = mask[index] === 1 ? 0 : STICKER_DIST_INF;
-      }
-      for (let y = 0; y < outHeight; y++) {
-        for (let x = 0; x < outWidth; x++) {
-          const index: number = y * outWidth + x;
-          if (dist[index] === 0) {
-            continue;
-          }
-          let best: number = dist[index];
-          if (x > 0) {
-            best = Math.min(best, dist[index - 1] + STICKER_CHAMFER_ORTH);
-          }
-          if (y > 0) {
-            best = Math.min(best, dist[index - outWidth] + STICKER_CHAMFER_ORTH);
-            if (x > 0) {
-              best = Math.min(best, dist[index - outWidth - 1] + STICKER_CHAMFER_DIAG);
-            }
-            if (x < outWidth - 1) {
-              best = Math.min(best, dist[index - outWidth + 1] + STICKER_CHAMFER_DIAG);
-            }
-          }
-          dist[index] = best;
-        }
-      }
-      for (let y = outHeight - 1; y >= 0; y--) {
-        for (let x = outWidth - 1; x >= 0; x--) {
-          const index: number = y * outWidth + x;
-          if (dist[index] === 0) {
-            continue;
-          }
-          let best: number = dist[index];
-          if (x < outWidth - 1) {
-            best = Math.min(best, dist[index + 1] + STICKER_CHAMFER_ORTH);
-          }
-          if (y < outHeight - 1) {
-            best = Math.min(best, dist[index + outWidth] + STICKER_CHAMFER_ORTH);
-            if (x < outWidth - 1) {
-              best = Math.min(best, dist[index + outWidth + 1] + STICKER_CHAMFER_DIAG);
-            }
-            if (x > 0) {
-              best = Math.min(best, dist[index + outWidth - 1] + STICKER_CHAMFER_DIAG);
-            }
-          }
-          dist[index] = best;
-        }
-      }
-
-      // 只给主体外侧上白边；最外缘做 2px 羽化，缩小后不毛糙。
-      const limit: number = radius * STICKER_CHAMFER_ORTH;
-      const feather: number = STICKER_CHAMFER_ORTH * 2;
+      const srcBuffer: ArrayBuffer = new ArrayBuffer(pixelBytes);
+      await source.readPixelsToBuffer(srcBuffer);
       const premultiplied: boolean = info.alphaType !== image.AlphaType.UNPREMUL;
-      for (let index = 0; index < total; index++) {
-        if (mask[index] === 1 || dist[index] > limit) {
-          continue;
-        }
-        let alpha: number = 255;
-        if (dist[index] > limit - feather) {
-          alpha = Math.round(255 * (limit - dist[index]) / feather);
-          if (alpha <= 0) {
-            continue;
-          }
-          if (alpha > 255) {
-            alpha = 255;
-          }
-        }
-        const white: number = premultiplied ? alpha : 255;
-        const offset: number = index * 4;
-        pixels[offset] = white;
-        pixels[offset + 1] = white;
-        pixels[offset + 2] = white;
-        pixels[offset + 3] = alpha;
+      const result = await StickerOutlineRunner.run(
+        srcBuffer, width, height, stride, bgra, premultiplied);
+      if (result === null) {
+        return null;
       }
-
-      return await image.createPixelMap(outBuffer, {
-        size: { width: outWidth, height: outHeight },
+      return await image.createPixelMap(result.pixels, {
+        size: { width: result.width, height: result.height },
         srcPixelFormat: image.PixelMapFormat.RGBA_8888,
         pixelFormat: image.PixelMapFormat.RGBA_8888,
         editable: false,
